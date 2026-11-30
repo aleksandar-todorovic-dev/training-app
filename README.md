@@ -1,127 +1,52 @@
 # Cycle Coach
 
-A mobile-first, local-first React MVP built as a **structured training companion**, not a generic workout tracker.
+**A mobile-first, local-first strength-training companion built with React.**
 
-Cycle Coach combines two predefined strength-training systems — **Bulk Pro** and **Cut Pro** — with guided workout execution, contextual training support, set-by-set logging, previous-value continuity, and cycle-based progression in one clear flow.
+Cycle Coach helps users follow a structured training system without turning each workout into manual planning, scattered notes, or guesswork. It brings prescribed training, contextual guidance, set-by-set logging, and continuity across cycles into one guided workflow.
 
-The product is built around two connected principles:
+Unlike a free-form workout tracker, it starts with two predefined plans — **Bulk Pro** and **Cut Pro** — and preserves their training order while allowing users to adapt the calendar to real life.
 
-```text
-Clarity during the workout.
-Continuity across the cycle.
-```
+> Clarity during the workout. Continuity across the cycle.
 
-Users can see what to do, how to approach it, what they logged previously, and what comes next. The cycle-based structure keeps training order stable when real-life schedules change without turning flexibility into random workout selection.
+[Open the live app](https://training-app-mvp.web.app/) · [v0.6.0 release](https://github.com/aleksandar-todorovic-dev/training-app/releases/tag/v0.6.0) · [Active development branch](https://github.com/aleksandar-todorovic-dev/training-app/tree/feat/structured-advanced-method-logging)
 
-Version 0.6.0 is the current **Limited Public Preview** release. The MVP remains intentionally local-first and focused on validating the product flow, training-state model, persistence logic, educational layer, and mobile workout experience before accounts, cloud sync, payments, or broader customization are introduced.
+## Project status
 
----
+_Development snapshot: November 30, 2026._
 
-## Live App
+| Track | Status |
+| --- | --- |
+| **Live app** | Free **v0.6.0 — Limited Public Preview**, including the November 1 workout-progress clarity update. |
+| **Default branch (`main`)** | Released MVP source plus subsequent maintenance; V1 workout storage. |
+| **Active development** | English / Serbian Latin localization, V2 persistence and recovery, and ten structured advanced-method protocols implemented on the [feature branch](https://github.com/aleksandar-todorovic-dev/training-app/tree/feat/structured-advanced-method-logging). |
+| **Next release** | In quality and stabilization review. No new version, merge or production deployment announced. |
 
-Firebase Hosting:
-
-[Open Cycle Coach](https://training-app-mvp.web.app/)
-
-Current application version:
-
-```text
-0.6.0
-```
-
-Current release stage:
-
-```text
-Limited Public Preview
-```
-
-The app does not currently use accounts, cloud workout storage, cloud sync, payments, advertising, analytics SDKs, marketing pixels, or AI coaching.
-
-Workout progress is stored locally in the browser. Normal Firebase Hosting requests still occur when the web app and its static assets are loaded.
-
----
-
-## Table of Contents
-
-- [Overview](#overview)
-- [Screenshots](#screenshots)
-- [Core Features](#core-features)
-- [App Flow](#app-flow)
-- [Public Preview Surfaces](#public-preview-surfaces)
-- [Technical Architecture](#technical-architecture)
-- [Runtime State Model](#runtime-state-model)
-- [Persistence Model](#persistence-model)
-- [Localization](#localization)
-- [Static Data Structure](#static-data-structure)
-- [Important Runtime Rules](#important-runtime-rules)
-- [UI / UX Direction](#ui--ux-direction)
-- [Project Structure](#project-structure)
-- [Tech Stack](#tech-stack)
-- [Running Locally](#running-locally)
-- [Verification](#verification)
-- [Current Status](#current-status)
-- [MVP Scope](#mvp-scope)
-- [Known MVP Limitations](#known-mvp-limitations)
-- [Future Improvements](#future-improvements)
-- [What This Project Demonstrates](#what-this-project-demonstrates)
-- [License](#license)
-
----
+The new capabilities described under [Active development](#active-development) are **not yet part of the live preview or the default branch**. Implementation completion is distinct from release readiness.
 
 ## Overview
 
-Cycle Coach helps users follow a predefined strength-training system without turning every workout into manual planning, scattered notes, or guesswork.
+The product addresses two connected problems: knowing how to execute the current workout and knowing how to continue the program after it.
 
-The app brings the key information required to follow and execute the program into one workout flow:
+- **Bulk Pro** focuses on productive strength-training progression through repeatable workload and cycle-to-cycle continuity.
+- **Cut Pro** organizes training around maintaining productive work while managing fatigue during a cut.
 
-- the active plan and current cycle
-- the current training day
-- exercise order
-- prescribed sets and rep targets
-- RIR, tempo, rest, and progression guidance
-- contextual cues and training help
-- set-by-set logging
-- previous useful values
-- the next meaningful step
+Both plans share one application architecture, but differ in exercise selection, day emphasis, workload distribution, and progression guidance.
 
-The second core product value is continuity across the cycle.
-
-Bulk Pro and Cut Pro use a stable D1–D6 training order inside a 9-day rhythm. When a workout is moved, missed, or completed only partially, the user does not need to rebuild the week, randomly skip work, or force several sessions into a compressed calendar.
-
-The product principle is:
+The program uses six ordered training sessions in a nine-day rhythm:
 
 ```text
-The calendar can move.
-The training order stays clear.
+D1 → D2 → Rest
+D3 → D4 → Rest
+D5 → D6 → Rest
 ```
 
-The MVP supports:
+The rest days describe the intended training rhythm, not an enforced calendar. When a workout is moved or interrupted, users continue from the next planned training day. They do not need to rebuild the week or pretend that unfinished work was performed.
 
-- choosing between **Bulk Pro** and **Cut Pro**
-- starting and continuing a training cycle
-- following the current training day
-- logging prescribed exercise sets
-- logging separate Core blocks
-- finishing full or partial days honestly
-- preserving useful previous values for the next cycle
-- reviewing a completed cycle
-- restoring progress after refresh through localStorage
-
-The practical user outcome is:
-
-```text
-Know what to do.
-Know how to approach it.
-Know what comes next.
-```
-
----
+> The calendar can move. The training order stays clear.
 
 ## Screenshots
 
-Real **v0.6.0 — Limited Public Preview** production screens in the **Cold Performance / Structured Coaching** interface, using isolated demonstration progress.
-
-Follow the flow from plan selection through an active Bulk Pro cycle, exercise and Core logging, training guidance, and a completed-cycle recap. Each full image is captured at **390 × 844 CSS pixels, DPR 2** (780 × 1688 PNG). Select a thumbnail to open the full-resolution image.
+Real production screens from the v0.6.0 Limited Public Preview, captured in October 2026 using isolated demonstration progress. The gallery shows the **Cold Performance / Structured Coaching** visual direction, not the unreleased advanced-method interface. Each full image is 780 × 1688 pixels (390 × 844 CSS viewport, DPR 2). Select a thumbnail to view the original.
 
 <p align="center">
    <a href="docs/screenshots/home.png"><img src="docs/screenshots/thumbs/home.png" alt="Cycle Coach home with four training benefits and plan selection" width="230" /></a>
@@ -140,907 +65,387 @@ Follow the flow from plan selection through an active Bulk Pro cycle, exercise a
    <a href="docs/screenshots/end-cycle.png"><img src="docs/screenshots/thumbs/end-cycle.png" alt="Completed Cycle 2 recap with 52 logged exercises, two partial days, and three Core blocks" width="230" /></a>
 </p>
 
----
+## Contents
 
-## Core Features
+- [Core features](#core-features)
+- [Active development](#active-development)
+- [Application flow](#application-flow)
+- [Technical architecture](#technical-architecture)
+- [Persistence and data integrity](#persistence-and-data-integrity)
+- [UI and UX](#ui-and-ux)
+- [Technology and project structure](#technology-and-project-structure)
+- [Running locally](#running-locally)
+- [Testing and delivery](#testing-and-delivery)
+- [Privacy, safety and limitations](#privacy-safety-and-limitations)
+- [Roadmap](#roadmap)
+- [Engineering highlights](#engineering-highlights)
+- [License](#license)
 
-### Structured training plans
+## Core features
 
-The MVP includes two plans inside the same structured training system:
+These are the capabilities of the released training system, before the feature-branch additions described in the next section.
 
-- **Bulk Pro** — progression-focused training with repeatable workload and cycle-to-cycle continuity
-- **Cut Pro** — recovery-aware training organized around maintaining productive training while managing fatigue during a cut
+### Guided workout execution
 
-Users choose the plan that matches their current training phase.
+- Plan selection, independent progress per plan, cycle dashboard and ordered training days.
+- Exercise prescriptions, set and repetition targets, RIR (reps in reserve), tempo, rest, progression guidance and contextual cues.
+- Day-specific warm-up guidance, exercise help and a deeper plan guide, available without leaving the training system.
+- A clear current action and next meaningful step, with a cycle recap derived from recorded progress.
 
-The plans share the same application infrastructure:
+### Main exercise and Core logging
 
-- cycle flow
-- guided workout screens
-- set logging
-- previous-value continuity
-- partial-day behavior
-- contextual guidance
-- local persistence
+Main exercises use prescribed set rows with weight, reps, RIR and an explicit performed-set checkbox. Separate Core blocks support reps-based or timed work, optional load tracking and their own completion records.
 
-They differ in training purpose, exercise selection, day emphasis, workload distribution, and progression guidance.
+Core work is tracked separately from main exercise completion. Users can also return to assigned Core work after intentionally finishing its day, within the current cycle.
 
-Bulk Pro and Cut Pro are plans within one product. Any future decision to unlock or sell them separately would be an access or monetization decision, not a change to the underlying product architecture.
+### Honest partial completion
 
-### 6-day cycle inside a 9-day rhythm
+Entering numbers is not the same as performing a set. Closing an exercise is not the same as completing every prescribed set. Finishing a day is an intentional decision to continue the cycle, not a claim that all work was completed.
 
-The current cycle model is:
+Full, partial and even empty training days can be closed intentionally. Main sets performed, fully completed exercises and Core work are presented separately, including in the improved November 1 progress summaries.
 
-```text
-D1 -> D2 -> Rest
-D3 -> D4 -> Rest
-D5 -> D6 -> Rest
-```
+### Previous-value continuity
 
-The training order stays stable while rest days give the schedule room to breathe.
+Previously performed sets provide useful values for subsequent cycles. The released implementation carries values forward field by field from eligible performed sets; unchecked edits are retained in history but are not carry-over candidates. Completion flags and closure dates are not carried forward.
 
-The cycle is not rigidly tied to Monday–Sunday labels. If real life moves a workout, the user continues from the next planned training day instead of rebuilding the week or choosing randomly.
+The next release will review this reference model for consistent source provenance across ordinary, Core and advanced-method records. A final replacement behavior has not yet been chosen.
 
-This is controlled flexibility, not a free-form scheduler.
+### Education in context
 
-The system preserves:
+Training information follows a progressive-disclosure hierarchy: essential targets remain visible, short cues appear where relevant, and deeper explanations are available on demand. The content includes training-system logic, RIR, tempo, rest, progression, fatigue management, warm-up and advanced-technique explanations.
 
-- day order
-- plan intent
-- recovery spacing
-- current-cycle orientation
-- the next meaningful workout step
+This is general training guidance, not individualized coaching or medical advice.
 
-It does not automatically estimate fatigue, prescribe adaptive recovery, or allow arbitrary plan restructuring.
+## Active development
 
-### Guided workout flow
+The branch [`feat/structured-advanced-method-logging`](https://github.com/aleksandar-todorovic-dev/training-app/tree/feat/structured-advanced-method-logging) extends the existing training system in three areas. The application remains local-first, uses the same plans and cycle model, and has no new backend or runtime dependency requirements for these additions.
 
-The user moves through a clear app flow:
+### English and Serbian Latin localization
 
-```text
-Home
--> Plan Overview
--> Cycle Dashboard
--> Day
--> Exercise / Core
--> Finish Day
--> End Cycle recap
--> Start next cycle
-```
+The feature branch adds English (`en`, default) and Serbian Latin (`sr-Latn`) localization across the training workflow, guides, contextual help and public information.
 
-The app keeps the current action and next meaningful step visible instead of asking the user to rebuild the training structure manually.
+- A shared language selector updates the current screen without recreating workout state.
+- Translation catalogs, named interpolation and locale-aware plural forms are kept separate from the training data model.
+- HTML language and route-specific document metadata follow the selected locale.
+- Language preference is stored independently of workout progress and the safety acknowledgement.
+- Route identifiers, exercise IDs, action names and persisted data remain language-independent.
 
-During execution, the product combines:
+The implementation uses React context and `Intl.PluralRules`, without a new localization dependency. See the [localization coverage and QA document on the development branch](https://github.com/aleksandar-todorovic-dev/training-app/blob/74e8ba394a99ca70e8901af407c291016cb6c0cc/docs/audits/localization-coverage-and-qa.md).
 
-- day purpose
-- exercise order
-- prescribed targets
-- RIR guidance
-- tempo
-- rest
-- progression rules
-- contextual cues
-- previous useful values
-- current completion state
+### Structured advanced-method logging
 
-The information hierarchy follows a deliberate rule:
+The released app explains advanced training techniques through educational content. The development branch adds structured logging for selected protocols rather than treating their additional work as free-text notes or ordinary extra sets.
 
-```text
-Action first.
-Guidance in context.
-Deeper education when requested.
-```
+Ten exercise-specific protocols across six method types are implemented for newly started **Bulk Pro** cycles:
 
-### Exercise logging
-
-Main exercises support:
-
-- prescribed set rows generated from explicit metadata
-- weight input
-- reps input
-- RIR input
-- performed-set checkbox
-- exercise close intent
-- active, finished, and preview states
-
-Input values alone do not complete a set.
-
-Only `isDone: true` marks a set as performed.
-
-### Core block logging
-
-Core work is integrated into selected training days and tracked separately from main exercise completion.
-
-Core logging supports:
-
-- reps-based Core work
-- time-based Core work
-- load tracking where relevant
-- RIR tracking
-- Core block close intent
-- separate Core carry-over behavior
-
-Core progress supports the training system but does not affect main day completion.
-
-Invalid Core deep links are guarded before runtime Core state can be created.
-
-### Partial-day support
-
-The app allows users to finish a day even when the day was partial.
-
-This is intentional product behavior, not a missing validation rule.
-
-A finished day means the user intentionally moved the cycle forward. It does not claim that every prescribed exercise or set was completed.
-
-This supports real situations such as:
-
-- limited workout time
-- unexpected interruptions
-- fatigue
-- skipped optional work
-- sessions that could not be completed as planned
-
-The system records what actually happened, preserves the cycle order, and keeps the next step clear.
-
-### Previous-value carry-over
-
-Performed set values can become useful references for the next cycle.
-
-Carry-over is field-by-field and only uses values from sets marked as performed.
-
-The app does not carry forward:
-
-- completion state
-- closed state
-- finished-day state
-- completed-cycle state
-
-Unchecked edited values remain in the historical log but are not eligible for future carry-over.
-
-### Educational training layer
-
-The MVP includes a static educational layer that supports workout execution without turning every screen into a long manual.
-
-The guidance layer covers:
-
-- plan logic and cycle structure
-- RIR and effort management
-- tempo and rest targets
-- progression rules
-- exercise cues
-- recovery and fatigue guidance
-- warm-up guidance
-- advanced technique explanations
-- contextual exercise help
-
-Education is split by context:
-
-- **Home** explains the product value quickly.
-- **Guide** explains the larger training system.
-- **Exercise help** explains working rules such as tempo, rest, RIR, and progression.
-- **Training notes and cues** provide short execution reminders near the current exercise.
-- **Advanced technique help** explains optional intensity methods.
-- **Warm-up sheets** provide short day-specific preparation guidance.
-
-The product uses progressive disclosure:
-
-```text
-Essential targets stay visible.
-Additional help appears in context.
-Deeper explanations remain available on demand.
-```
-
-This content is general training guidance. It does not replace individual coaching, medical advice, rehabilitation, diagnosis, or professional assessment.
-
----
-
-## App Flow
-
-### Main routes
-
-```text
-/                                         -> HomePage
-/plan/:planId                             -> PlanOverviewPage
-/plan/:planId/cycle                       -> CyclePage
-/plan/:planId/day/:dayId                  -> DayPage
-/plan/:planId/day/:dayId/exercise/:exerciseId -> ExercisePage
-/plan/:planId/day/:dayId/core/:coreId     -> CorePage
-/plan/:planId/guide                       -> GuidePage
-/plan/:planId/end-cycle                   -> EndCyclePage
-
-/privacy                                  -> PublicInfoPage
-/preview-terms                            -> PublicInfoPage
-/fitness-safety                           -> PublicInfoPage
-/contact                                  -> PublicInfoPage
-
-*                                         -> fallback route
-```
-
-### Screen roles
-
-| Screen | Role |
+| Method type | Exercise / training day |
 | --- | --- |
-| Home | Product entry, plan choice, value explanation |
-| Plan Overview | Plan context, rhythm explanation, start/continue/review cycle |
-| Cycle Dashboard | Current cycle overview and next training day |
-| Day | Workout command center for the selected day |
-| Exercise | Main exercise logging and execution guidance |
-| Core | Separate Core support workflow |
-| Warm-up Sheet | Short pre-workout guidance |
-| Guide | Deeper plan and training-system education |
-| Finish Day Sheet | Close the current day with partial-day support |
-| End Cycle | Runtime-derived cycle recap and next-cycle transition |
-| Public Info | Privacy, Preview Terms, Fitness & Safety, and Contact information |
+| Rest-pause | Incline Dumbbell Press (D1); Face-away Cable Curl (D4) |
+| Iso-stretch | Cable Stretch Fly (D1) |
+| Cluster | Assisted Pull-up (D5), both prescribed main sets |
+| Dropset | Overhead Rope Extension (D1); Leg Extension (D3); Machine Lateral Raise (D4); Leg Press Calf Raise (D6) |
+| Mechanical set | Preacher Curl (D6) |
+| Mechanical dropset | Standard-to-knee Push-up continuation (D5) |
 
-Warm-up, contextual help, safety acknowledgement, and Finish Day are sheet flows rather than standalone workout routes.
+This results in **10 cycle bindings and 11 applicable main-set positions**. Cut Pro currently has no active structured-method bindings. Previously started cycles keep their own binding snapshots; a legacy cycle is not automatically upgraded to a newly introduced protocol.
 
----
+The implementation distinguishes the prescribed base set from the optional method attempt:
 
-## Public Preview Surfaces
+- Actual recorded reps, load, rest or duration use fields appropriate to the method rather than one generic form.
+- Cluster records can distinguish an unrecorded assistance value from explicitly confirmed or separately entered machine assistance.
+- Dropsets support an intentional finish after one, two or three recorded drops. A completed attempt does not have to use every planned drop.
+- Mechanical methods record the continuation with its own movement or grip semantics, including reps-only bodyweight work where appropriate.
+- Skip / resume preserves committed method evidence; blank and explicit zero remain distinct. Unsaved drafts are not guaranteed to survive a reload.
+- Method execution status is independent of the base set's `isDone`, target attainment, ordinary set counts and Core progress.
+- Previous method attempts are selected as one compatible, confirmed historical record, with source-cycle context. Method values are not automatically prefilled.
 
-The limited public preview includes persistent access to:
+The UI uses three specialized panel components for different protocol families, integrated into applicable exercise rows. Existing training targets, Core accounting and cycle progression remain separate from method metrics.
 
-- **Privacy**
-- **Preview Terms**
-- **Fitness & Safety**
-- **Contact**
+### Versioned protocol identity and compatibility
 
-The app footer identifies the product as:
+Each method definition has a stable identity and revision. An explicit activation map determines which protocols a new cycle receives. At cycle start, the application captures a binding containing the definition identity, revision, day and prescribed set count for each eligible exercise.
 
-```text
-Cycle Coach · Free preview · 18+
-```
+The resolver distinguishes a known binding from an unbound, unknown or invalid one. It checks ownership and applicable rows before enabling structured logging. The method reducer also checks the intended cycle identity, including its start timestamp, and validates the requested change instead of accepting an arbitrary replacement log.
 
-The first cycle start also uses a one-time safety acknowledgement flow.
+This protects the meaning of earlier attempts as the catalog evolves. It is **not** a complete immutable snapshot of every exercise or training-plan field. Unsupported revisions are retained without granting method-editing access.
 
-That acknowledgement is intentionally separate from workout progress:
+Relevant implementation: [definitions](https://github.com/aleksandar-todorovic-dev/training-app/blob/74e8ba394a99ca70e8901af407c291016cb6c0cc/src/data/advancedMethods/definitions.js), [binding resolution](https://github.com/aleksandar-todorovic-dev/training-app/blob/74e8ba394a99ca70e8901af407c291016cb6c0cc/src/utils/runtime/advancedMethodContextHelpers.js), and [runtime reducer](https://github.com/aleksandar-todorovic-dev/training-app/blob/74e8ba394a99ca70e8901af407c291016cb6c0cc/src/state/appReducer.js).
 
-- cancelling the sheet does not start the cycle
-- confirming the sheet stores the acknowledgement
-- the acknowledgement is not plan-specific
-- resetting local workout progress does not clear the acknowledgement
-- clearing site storage removes both workout progress and the acknowledgement
+### V2 persistence and recovery
 
-Current preview scope intentionally excludes:
+The feature branch also introduces a new persistence boundary designed to preserve historical records during schema evolution, unsupported data and interrupted storage operations. See [Persistence and data integrity](#persistence-and-data-integrity) for the V1/V2 distinction and recovery behavior.
 
-- accounts
-- cloud workout databases
-- cloud sync
-- payments
-- subscriptions
-- supporter/tip flows
-- advertising
-- analytics SDKs
-- marketing pixels
-- AI coaching
-- medical or rehabilitation functionality
+These three feature areas are implemented and under integrated review. They are not a claim of a fully stabilized or release-approved product.
 
-Contact for the public preview:
+## Application flow
 
 ```text
-cyclecoach.app@gmail.com
+Home → Plan Overview → Cycle Dashboard → Day
+                                          ├─ Warm-up / Help
+                                          ├─ Exercise logging
+                                          ├─ Core logging
+                                          └─ Finish Day
+                                                ↓
+                                         Next training day
+                                                ↓
+                                         End Cycle recap
+                                                ↓
+                                         Start next cycle
 ```
 
----
+The router supports:
 
-## Technical Architecture
+| Route | Purpose |
+| --- | --- |
+| `/` | Product entry and plan selection |
+| `/plan/:planId` | Plan context; start, continue or review a cycle |
+| `/plan/:planId/cycle` | Cycle dashboard |
+| `/plan/:planId/day/:dayId` | Day overview and workout sequence |
+| `/plan/:planId/day/:dayId/exercise/:exerciseId` | Main exercise logging and guidance |
+| `/plan/:planId/day/:dayId/core/:coreId` | Assigned Core workflow |
+| `/plan/:planId/guide` | Training-system guide |
+| `/plan/:planId/end-cycle` | Completed-cycle recap and next-cycle entry |
+| `/privacy`, `/preview-terms`, `/fitness-safety`, `/contact` | Public information |
+| `*` | Not-found fallback |
 
-The app is built with:
+Warm-up, contextual help, first-start safety acknowledgement and Finish Day are in-context sheets, rather than separate training routes.
 
-- React
-- Vite
-- Tailwind CSS
-- React Router
-- Context + reducer runtime state
-- localStorage persistence
-- Motion for UI transitions
-- Lucide icons
-- Firebase Hosting
-- GitHub Actions CI
+## Technical architecture
 
-The architecture separates static training content from runtime user progress.
+Cycle Coach uses React, route-level screens, Context + reducer state management, pure runtime helpers and a separate browser persistence layer.
 
 ```text
-Static source data = what the app prescribes
-Runtime state      = what the user selected, logged, finished, or carried forward
+Static training catalog ──→ Runtime helpers ──→ Guided UI
+                                  ↑                 │
+                                  │            User actions
+                                  │                 ↓
+                            App state ←──── Context + reducer
+                                  │
+                                  ↓
+                          Persistence boundary
+                                  │
+                             localStorage
 ```
 
-This separation keeps the training system stable while allowing user progress to change independently.
+Static content defines what the training program prescribes; runtime state records what the user actually selects, enters, performs or intentionally closes. The reducer owns state transitions; storage I/O is outside the reducer.
 
----
+### Runtime model
 
-## Runtime State Model
-
-Global app state is managed with Context + reducer.
-
-High-level state shape:
+The root state is intentionally small:
 
 ```js
 {
-   selectedPlanId: null,
-   progressByPlan: {}
+  selectedPlanId: null,
+  progressByPlan: {}
 }
 ```
 
-Progress is separated per plan so Bulk Pro and Cut Pro do not share cycle state.
+Each plan has independent cycle progress. Within a plan, numbered cycles contain the current day, day logs, main exercise logs and separate Core block logs. A set holds its actual inputs and performed status. Intentional closure is represented through timestamps at the appropriate level.
 
-Runtime state includes:
+On the development branch, a cycle may additionally hold `methodBindings`, and an applicable main set may contain an optional `methodLog`. Neither replaces the ordinary exercise or Core records.
 
-- selected plan
-- active cycle
-- cycle history
-- current day pointer
-- day logs
-- main exercise logs
-- Core block logs
-- set input values
-- set done state
-- exercise/Core close intent
-- day finish intent
-- cycle completion
-- previous-value carry-over references
+### Domain rules and design contracts
 
-The reducer owns state transitions. Persistence stays outside the reducer.
+| Concept | Intended meaning |
+| --- | --- |
+| `prescription` | Human-readable training guidance; never parsed to create set rows |
+| `setCount` | Explicit metadata for scaffold creation |
+| `isDone` | A performed set, independent of whether fields are filled |
+| `closedAt` | Intentional exercise or Core workflow closure |
+| `finishedAt` | Intentional closure of a training day, including partial days |
+| `completedAt` | Completion of the ordered cycle after its six training days have been closed |
+| `logType`, `tracksLoad` | Core-specific recording semantics |
+| `methodBindings`, `methodLog` | Development-branch protocol identity and optional attempt data, independent of ordinary completion |
 
----
+Upcoming days are intended to be read-only previews; rejected routes should not create logs. Legitimately finished days within the current cycle can be edited under the existing product rules. Earlier archived cycles are historical references rather than new editing targets.
 
-## Persistence Model
+These are **product and engineering contracts**, not a claim that every existing mutation path enforces them perfectly. Current stabilization work is aligning UI decisions, reducer validation and lifecycle transitions with those contracts.
 
-The MVP uses three localStorage concerns with separate responsibilities: workout state, safety acknowledgement, and language preference.
+## Persistence and data integrity
 
-### Workout state
+Workout state remains in browser `localStorage` on both branches. Storage versioning is distinct from the application release version.
 
-Storage module:
+### Released V1 model
 
-```text
-src/storage/appStateStorage.js
-```
+The live preview and default branch use `training-app:v1:app-state`, a versioned wrapper containing `savedAt` and runtime `state`. The released storage implementation validates the stored shape, hydrates supported data and isolates invalid plan progress. Failed writes surface a persistence notice rather than silently claiming a successful save.
 
-Storage key:
+The earlier V1 fallback behavior is not the same as the explicit recovery policy introduced on the development branch.
 
-```js
-"training-app:v1:app-state"
-```
+### Development V2 model
 
-Stored wrapper:
+The new persistence session adds `training-app:v2:app-state` and separates structural inspection, migration, write verification, conflict detection and explicit recovery.
 
-```js
-{
-   version: 1,
-   savedAt: "ISO timestamp",
-   state: {
-     selectedPlanId: null,
-     progressByPlan: {}
-   }
-}
-```
+| Mechanism | Purpose |
+| --- | --- |
+| V1 → V2 migration | Preserve the validated legacy content in a V2 wrapper, without retroactively enabling methods or deleting the V1 source during migration |
+| Structural inspection | Validate persisted JSON and required record structure while preserving structurally valid unknown extensions |
+| Verified writes | Check persisted state before writing and compare the stored bytes after a write |
+| Raw-token and storage-event checks | Detect conflicting or stale browser sessions on a best-effort basis |
+| Recovery and export | Keep unsafe or unsupported source data available for inspection/export; offer explicit legacy recovery when eligible, with a verified backup of the replaced V2 source |
+| Reset marker | Track an interrupted reset and support completion of the operation rather than silently starting a new session |
 
-The workout storage layer handles:
+The storage gate is deliberately separate from domain authorization: a structurally valid record is not necessarily a usable or editable training context. Storage-level conflict checks are **not** an atomic cross-tab transaction or a multi-device synchronization guarantee.
 
-- loading saved runtime state
-- saving runtime state
-- clearing workout progress
-- falling back safely when storage is missing, invalid, outdated, or malformed
-- discarding isolated invalid plan progress without crashing valid plan progress
+V2 continues to use full-state serialization in localStorage. Long-term history size, storage quota, synchronous write cost and possible persistence alternatives are still being evaluated. No IndexedDB migration or cloud database has been selected.
 
-If a browser write fails, Cycle Coach surfaces a persistence warning instead of silently implying that progress is being saved. The warning clears after a later successful write.
+Relevant implementation: [V2 migration](https://github.com/aleksandar-todorovic-dev/training-app/blob/74e8ba394a99ca70e8901af407c291016cb6c0cc/src/storage/appStateMigration.js) and [persistence session](https://github.com/aleksandar-todorovic-dev/training-app/blob/74e8ba394a99ca70e8901af407c291016cb6c0cc/src/storage/appStateStorage.js).
 
-### Safety acknowledgement
+### Separate local preferences
 
-Storage module:
+| Concern | Key | Availability |
+| --- | --- | --- |
+| Safety acknowledgement | `training-app:v1:safety-acknowledged` | Released |
+| Language preference | `training-app:v1:locale` | Development branch |
 
-```text
-src/storage/safetyAcknowledgementStorage.js
-```
+These settings are independent of workout history. Resetting workout progress does not remove the separate acknowledgement or, where available, language preference. Clearing all site storage removes them along with workout progress.
 
-Storage key:
+## UI and UX
 
-```js
-"training-app:v1:safety-acknowledged"
-```
+The **Cold Performance / Structured Coaching** interface prioritizes calm, focused training execution over feature density.
 
-This key stores only whether the first-start safety acknowledgement has already been confirmed.
+- Centered mobile-first shell, with a consistent dark visual system and reusable primitives.
+- Clear distinctions between active, partial, complete, intentionally closed and upcoming states.
+- Compact logging rows, contextual cues and bottom sheets for additional guidance.
+- Progressive disclosure: action first, guidance in context, deeper education when requested.
+- Targeted keyboard, focus, reduced-motion and accessibility improvements.
+- On the development branch, method-specific logging panels and bilingual layouts extend the same workbench rather than creating a separate training flow.
 
-It is intentionally separate from workout state. `Reset local progress` clears workout progress but does not clear this acknowledgement.
+The desktop layout intentionally retains the centered mobile-first shell. Keyboard visibility, scroll behavior, narrow-screen layouts and further interaction refinements remain part of ongoing mobile QA. Current accessibility work is not an exhaustive assistive-technology assessment or formal WCAG certification.
 
-Static source data is not copied into localStorage.
+## Technology and project structure
 
----
+| Area | Technology |
+| --- | --- |
+| UI and application | React 19, JavaScript / JSX, React Router 7 |
+| Styling and interaction | Tailwind CSS 4, Motion, Lucide React |
+| State | React Context, reducer, pure JavaScript domain helpers |
+| Persistence | Browser localStorage; V1 released, V2 under development |
+| Build and quality tooling | Vite 8, ESLint, npm, Node.js native test runner |
+| Browser regression testing | Targeted Chrome integration scenarios on the development branch |
+| Delivery | GitHub Actions, Firebase Hosting |
 
-## Localization
-
-The app supports English (`en`, the default) and Serbian Latin (`sr-Latn`). The shared language selector is available on every page, including before a cycle starts. It updates the current screen without navigation or recreating workout state.
-
-English copy in `src/data` and the UI is the reference message key. `src/i18n/sr-Latn/` centralizes Serbian translations by content area. `useTranslation()` supplies `t(source, values)` for display text; `translate.js` supports named interpolation and CLDR singular/few/other count forms through `Intl.PluralRules`. Add or update the corresponding catalog entry whenever English copy changes. Identifiers, route segments, source metadata, input fields, reducer actions, and persisted logs must never use translated values.
-
-`LocaleProvider` stores preference separately under `training-app:v1:locale`. Missing, unsupported, malformed, or unreadable preferences fall back to English. Failed writes keep the selected language for the current visit and show a localized notice. Resetting workout progress does not remove language preference or safety acknowledgement. Clearing site storage removes them.
-
-`DocumentMetadata` updates the HTML language, page title, and description for the current locale and route. The static HTML remains English for the default initial document.
-
-Localization adds no dependencies. It does not change workout prescriptions, D1–D6 order, completion/closure semantics, carry-over, workout storage schema, or public URLs. Both guides clarify existing logging semantics; Privacy discloses the functional local language setting.
-
-Run the source-coverage, interpolation/pluralization, preference/fallback, metadata, rendered-content, and workout-preservation regressions with:
-
-```bash
-node --test tests/*.test.js
-```
-
-See [localization coverage and manual QA](docs/audits/localization-coverage-and-qa.md) for the screen inventory, verification limits, and browser checklist.
-
----
-
-## Static Data Structure
-
-Training content is stored as static source data.
-
-High-level structure:
-
-```text
-src/data/
-   plans/
-   days/
-   dayDetails/
-   exercises/
-   core/
-   warmups/
-   guides/
-   contextualHelp/
-```
-
-Static data owns:
-
-- plan names and descriptions
-- training day structure
-- exercise definitions
-- Core block definitions
-- warm-up content
-- guide content
-- contextual help content
-- public preview information
-
-Runtime state stores only user progress and user-entered values.
-
----
-
-## Important Runtime Rules
-
-### `prescription` is display copy
-
-The app does not parse user-facing prescription strings.
-
-```text
-prescription = user-facing display text
-setCount     = runtime scaffold metadata
-```
-
-Example:
-
-```js
-{
-   id: "smith-bench-press",
-   prescription: "4 x 5-7",
-   setCount: 4
-}
-```
-
-Core exercises also use metadata such as:
-
-```js
-{
-   logType: "reps" | "time",
-   tracksLoad: true | false
-}
-```
-
-### Set completion is explicit
-
-Input values do not complete a set.
-
-```text
-Set checkbox = what was actually performed
-Input values = details about what was performed
-```
-
-A set counts as performed only when:
-
-```js
-isDone === true
-```
-
-### Close intent does not fake completion
-
-Close actions record user intent. They do not automatically complete unfinished work.
-
-```text
-Exercise closedAt = user intentionally closed that exercise workflow
-Core block closedAt = user intentionally closed that Core workflow
-Day finishedAt = user intentionally closed the training day
-Cycle completedAt = all six required training days have finishedAt
-```
-
-### Upcoming previews are read-only
-
-Upcoming Day, Exercise, and Core views allow previewing the structure but do not create or mutate current-cycle logs.
-
-### Route guards must not mutate rejected state
-
-Rejected invalid routes are display guards only. They must not create runtime progress.
-
-This includes invalid Core routes where the requested Core block does not belong to the selected training day.
-
-### Carry-over is conservative
-
-A value can carry over only when:
-
-```text
-the previous set was marked as performed
-and the specific field is not empty
-```
-
-Unchecked edited values remain saved in the local log but are not eligible for future carry-over.
-
----
-
-## UI / UX Direction
-
-The MVP uses a dark, mobile-first product interface built around a **Cold Performance / Structured Coaching** direction.
-
-Design goals:
-
-- serious
-- structured
-- calm
-- training-focused
-- fast to use during workouts
-- modern without being flashy
-
-The interface is designed around workout clarity rather than feature density.
-
-Product and information-hierarchy principles:
-
-```text
-Action first.
-Guidance in context.
-Deeper education when requested.
-```
-
-```text
-Show the current step clearly.
-Keep the next action visible.
-Do not force false completion.
-```
-
-Important UI patterns include:
-
-- centered mobile-first app shell
-- product screens for plan choice and explanation
-- training screens for execution and logging
-- bottom sheets for warm-up, help, safety, and finish-day confirmation
-- compact row-based set logging
-- contextual help without leaving the workout flow
-- read-only preview states for upcoming work
-- distinct active, partial, complete, and finished states
-- persistent public-information footer
-- persistence-failure status messaging
-- restrained route-focus and reduced-motion accessibility behavior
-
-Desktop intentionally uses a centered mobile-first app shell rather than a full dashboard layout.
-
----
-
-## Project Structure
+The application is a client-side web app. Firebase provides static Hosting; it is not used as a workout database or authentication backend.
 
 ```text
 src/
-   app/
-   components/
-   data/
-   pages/
-   state/
-   storage/
-   styles/
-   utils/
+  app/                 Router and app-level layout helpers
+  components/          Shared UI and feature-specific workflows
+  data/                Plans, days, exercises, Core, guides and training help
+  pages/               Route-level screens
+  state/               Context, actions and reducer
+  storage/             Persistence boundaries
+  styles/              Visual tokens and motion presets
+  utils/runtime/       Domain and runtime helper logic
+  i18n/                Locale state, translations and metadata (development)
+
+tests/                 Automated regression tests
+docs/screenshots/      Public-preview screenshot assets
+.github/workflows/     CI configuration
 ```
 
-Key areas:
+The development branch also contains `src/data/advancedMethods/`, method-specific components and runtime helpers, storage migration/recovery modules, and expanded regression suites.
 
-```text
-src/app/                 Router and app-level layout helpers
-src/pages/               Route-level screens
-src/components/          Shared and feature-specific UI components
-src/data/                Static training and public-info content
-src/state/               Context + reducer runtime state
-src/storage/             localStorage persistence boundaries
-src/styles/              UI tokens and motion presets
-src/utils/runtime/       Runtime helper logic
-```
+## Running locally
 
----
-
-## Tech Stack
-
-### Runtime
-
-- React
-- React DOM
-- React Router
-- Tailwind CSS
-- Motion
-- Lucide React
-
-### Tooling
-
-- Vite
-- ESLint
-- GitHub Actions
-- Firebase Hosting
-
-### Package manager
-
-This project uses npm and includes a committed `package-lock.json`.
-
----
-
-## Running Locally
-
-Recommended environment:
-
-```text
-Node.js 22 recommended (matches CI)
-npm
-```
-
-Install the locked dependency tree:
+Use Node.js 22 (matching CI) and npm. The committed lockfile provides the reproducible dependency baseline.
 
 ```bash
 npm ci
-```
-
-Start development server:
-
-```bash
 npm run dev
 ```
 
-Run lint:
+The default branch represents the released V1-based application with subsequent maintenance. To inspect the unreleased implementation, check out the linked development branch in a separate checkout or before installing dependencies. Use a separate browser profile or development origin for testing; do not experiment with real training records.
+
+Other commands:
 
 ```bash
 npm run lint
-```
-
-Create a production build:
-
-```bash
 npm run build
-```
-
-Preview the production build locally:
-
-```bash
 npm run preview
 ```
 
----
+Run the automated test suite directly with Node.js (there is no `npm test` script):
 
-## Verification
-
-The v0.6.0 release was verified across the approved release candidate, merged `main`, Firebase Hosting production, and a final browser smoke test.
-
-Release checkpoint:
-
-```text
-main commit: a2af280392be3ef091dd492cc2a595da1a8337c2
-tag: v0.6.0
-release: v0.6.0 — Limited Public Preview
+```bash
+node --test --test-concurrency=1 tests/*.test.js
 ```
 
-Verified release gates:
+For the development branch's browser suites, an available supported Chrome executable and permission to start a local test server are required. Confirm that the browser scenarios actually ran; missing prerequisites can result in skipped tests. A passing lint/build alone is not equivalent to full regression verification.
 
-- final whole-app release audit -> PASS
-- targeted invalid-Core-route regression for Bulk Pro and Cut Pro -> PASS
-- GitHub Actions CI on merged `main` -> PASS
-- `npm ci` -> PASS
-- `git diff --check` -> PASS
-- `npm run lint` -> PASS
-- `npm run build` -> PASS
-- `npm audit` -> 0 vulnerabilities
-- `npm audit --omit=dev` -> 0 vulnerabilities
-- Firebase Hosting production deploy -> PASS
-- production JS/CSS asset identity -> matched the approved build
-- production Hosting security headers -> verified
-- production browser smoke -> PASS
-- Git tag `v0.6.0` -> published
-- GitHub Release `v0.6.0 — Limited Public Preview` -> published
+## Testing and delivery
 
-The final release audit initially found one persistent-state blocker involving an invalid Core deep link. The issue was fixed with a minimal route-guard change and then rechecked for both Bulk Pro and Cut Pro before the release gate was marked PASS.
+### Release and development checkpoints
 
-The final production smoke covered the live app load, public-info routes and direct refresh, first-start safety acknowledgement, set logging with refresh persistence, partial-day close behavior, and a final console/network/mobile-layout sanity check.
+| Date | Checkpoint | Scope |
+| --- | --- | --- |
+| 2026-10-02 | [`v0.6.0`](https://github.com/aleksandar-todorovic-dev/training-app/releases/tag/v0.6.0), [`a2af280`](https://github.com/aleksandar-todorovic-dev/training-app/commit/a2af280392be3ef091dd492cc2a595da1a8337c2) | Initial Limited Public Preview; release audit, CI, lint/build, dependency checks, production asset/header verification and browser smoke passed at that checkpoint. |
+| 2026-10-28 | [`db9e553`](https://github.com/aleksandar-todorovic-dev/training-app/commit/db9e5530aaeb6e5ba4ab884b844d407b4a21de0a) | Public README and refreshed production screenshot gallery. |
+| 2026-11-01 | [PR #27](https://github.com/aleksandar-todorovic-dev/training-app/pull/27), [`406f423`](https://github.com/aleksandar-todorovic-dev/training-app/commit/406f423621626c5079ed9968bdc3d4534cb06685) | Progress presentation improved after external feedback; merged, deployed and targeted production smoke passed. No new tag. |
+| 2026-11-01 | [PR #28](https://github.com/aleksandar-todorovic-dev/training-app/pull/28), [`abdc687`](https://github.com/aleksandar-todorovic-dev/training-app/commit/abdc68737833444a7785eaca9341c2c52ae118ef) | Compatible dependency lockfile remediation on main; CI and local verification. No additional production deployment at this checkpoint. |
+| 2026-11-27 | [`a0eff5d`](https://github.com/aleksandar-todorovic-dev/training-app/commit/a0eff5dc3939269f0241db76f34c218fa7cef2fd) | All ten structured-method protocols implemented and integrated on the feature branch. |
+| 2026-11-27–29 | Technical integration and runtime review | Full suite evidence followed by targeted runtime and browser investigations; findings remain open for correction. |
 
-### Hosting hardening
+### Automated verification and engineering review
 
-Production Firebase Hosting currently sends:
+The November 27 integration audit on `a0eff5d` recorded **386 passing tests, zero failures or skips, including 53 Chrome scenarios** (35 UI, 8 runtime/provider, 10 persistence). Lint and production build passed. Earlier development checkpoints also included targeted physical Android checks. These are recorded results at a specific baseline, not a guarantee covering all devices or future changes.
 
-- Content-Security-Policy
-- `X-Content-Type-Options: nosniff`
-- `X-Frame-Options: DENY`
-- `Referrer-Policy: strict-origin-when-cross-origin`
-- Permissions Policy disabling geolocation, camera, and microphone
+The November 29 engineering-instructions commit [`74e8ba3`](https://github.com/aleksandar-todorovic-dev/training-app/commit/74e8ba394a99ca70e8901af407c291016cb6c0cc) changes documentation only, not the tested application code. Subsequent read-only runtime investigation recorded 84 domain comparisons and eight targeted desktop Chrome scenarios. Those probes include reproductions of incorrect behavior; they are **not** 92 additional passing regression tests.
 
-Firebase preview channels also carry the expected `noindex` behavior. The production host was verified without the preview-only `x-robots-tag`.
+The review supports retaining the existing React/reducer architecture while correcting inconsistent mutation authority, lifecycle transitions, runtime-readiness checks and history presentation. Reproduced findings are being prioritized before a broader release. Storage capacity/performance, carry-over provenance, broader regression coverage and mobile UX remain under review.
 
-### Build note
+The GitHub Actions workflow currently installs dependencies and runs lint/build on main pushes and pull requests targeting main. The complete test suite is run separately; adding a reliable CI regression gate is planned.
 
-Vite may report a chunk-size warning above 500 kB after production build. This is currently accepted as a non-blocking MVP limitation and can be revisited post-MVP with route-level code splitting if needed.
+### Security and build notes
 
----
+The release checkpoint included Firebase Hosting security headers (CSP, content-type protection, frame restrictions, referrer policy and restricted geolocation/camera/microphone permissions). It also included dependency audits. A subsequent November 1 lockfile maintenance check reported zero production-dependency findings and six remaining moderate development-tool findings. These are dated audit results, **not a current security certification or a claim that all later advisories are resolved**. A fresh security and dependency review is required before the next release.
 
-## Current Status
+Vite reports a known chunk-size warning in recorded builds. Bundle size and storage/write performance remain candidates for evidence-based improvements.
 
-```text
-0.6.0 — Limited Public Preview
-```
+## Privacy, safety and limitations
 
-The local-first MVP is now merged into `main`, deployed to production Firebase Hosting, production-smoke verified, tagged, and published as **v0.6.0 — Limited Public Preview**.
+The free limited preview is intended for adults (18+) and for evaluating the usefulness of the structured training workflow. It includes [Privacy](https://training-app-mvp.web.app/privacy), [Preview Terms](https://training-app-mvp.web.app/preview-terms), [Fitness & Safety](https://training-app-mvp.web.app/fitness-safety) and [Contact](https://training-app-mvp.web.app/contact) surfaces, plus a separate first-start safety acknowledgement.
 
-Completed release work includes:
+- Workout progress is stored in the local browser. Normal Firebase Hosting requests still occur to load the website and static assets.
+- There are no accounts, cloud workout database, cloud or multi-device sync, payment flows, ads, application analytics SDKs, marketing pixels or AI coaching.
+- Clearing browser/site storage can remove saved progress. The preview does not provide cloud backup. The new recovery/export features are still on the development branch.
+- The training plans are predefined. They do not provide adaptive programming, custom exercise selection, individualized recovery assessment or an arbitrary calendar scheduler.
+- The product provides general fitness guidance, not medical diagnosis, rehabilitation, treatment or personalized professional coaching.
+- PWA installation, a dedicated desktop dashboard and comprehensive cross-browser/device verification are outside the current released MVP.
 
-- structured Bulk Pro / Cut Pro runtime
-- cycle-based workout flow
-- localStorage hydration and persistence boundaries
-- persistence-failure UX
-- public Privacy / Preview Terms / Fitness & Safety / Contact surfaces
-- one-time first-start safety acknowledgement
-- training-claims cleanup
-- dependency security remediation
-- Firebase Hosting security headers
-- targeted accessibility smoke and fixes
-- final whole-app read-only release audit
-- confirmed invalid-Core-route blocker fix
-- final targeted blocker re-check with PASS
-- merge of the approved release candidate into `main`
-- merged-main CI, lint, build, and dependency-audit verification
-- production Firebase Hosting deployment
-- production asset and security-header verification
-- production browser smoke
-- `v0.6.0` tag
-- published GitHub Release
+Contact: `cyclecoach.app@gmail.com`.
 
-**v0.6.0 — Limited Public Preview** is released. The source-of-truth documentation is synchronized, and the redesigned screenshot gallery is complete. Targeted real-user validation is the next product stage; observed usage and feedback will inform future product decisions.
+The preview is a real product available for limited validation, not a claim of demonstrated product-market fit, long-term retention, clinical effectiveness or readiness for a paid launch.
 
-The repository still preserves older private-preview history, but the current code, README, live deployment, and release metadata describe the present v0.6.0 Limited Public Preview.
+## Roadmap
 
----
+| Stage | Status / direction |
+| --- | --- |
+| Core local-first MVP | Released as v0.6.0 Limited Public Preview; post-release progress clarity update deployed. |
+| Localization, V2 persistence, structured methods | Implemented on the development branch; not released. |
+| Technical stabilization | Correct confirmed lifecycle and editing inconsistencies, investigate persistence and reference integrity, and strengthen regression gates. |
+| Product and training review | Review program coherence, educational content and previous-value continuity decisions. |
+| UX and mobile review | Refine workbench interactions, history presentation, narrow layouts and device behavior. |
+| Final QA and next release | Integrated regression, migration/recovery, security, accessibility and release-readiness review before a separate release decision. |
+| Targeted user validation | Use real feedback and repeated-use evidence to inform future product direction. |
 
-## MVP Scope
+Possible longer-term directions include PWA installation, accounts and sync, controlled exercise substitutions, custom plan building, rest tools, deeper training history, and improved desktop presentation. These are exploration areas, not committed delivery promises. Changes involving personal data, payments, analytics or new training claims require a fresh product and privacy/safety review.
 
-This MVP includes:
+## Engineering highlights
 
-- Bulk Pro and Cut Pro inside one structured training system
-- 6-day cycle inside a 9-day rhythm
-- guided workout flow
-- main exercise logging
-- Core block logging
-- previous-value carry-over
-- partial-day support
-- runtime-derived cycle recap
-- localStorage persistence
-- persistence-failure feedback
-- reset local progress
-- public preview information and safety surfaces
-- mobile-first UI
+Cycle Coach demonstrates the development of a real, deployable product rather than a collection of isolated UI components.
 
-This MVP does not include:
+- **Product modeling:** translating a prescribed training system into a guided stateful workflow, with explicit distinctions between training intent, actual execution and progression.
+- **Frontend architecture:** separating static training data, reusable interfaces, pure domain helpers, state transitions and persistence; retaining a small, understandable React architecture as features grow.
+- **Domain-specific data modeling:** revisioned method definitions, explicit cycle-level bindings, independent attempt records and compatible historical references rather than encoding complex training semantics in free text.
+- **Compatibility and recovery:** designing a V1 → V2 persistence transition, validating input structure, preserving unknown data, and treating recovery and stale-session behavior as first-class concerns.
+- **Interaction design:** mobile-first logging, contextual education, bilingual content, partial-work support and protocol-appropriate controls.
+- **Evidence-driven engineering:** incremental feature integration, targeted reproduction of defects, automated domain and browser regressions, physical-device checks, review of trade-offs and explicit release boundaries.
+- **Delivery:** Git-based feature development, CI, lockfile maintenance, Firebase Hosting, production smoke verification and versioned releases.
 
-- authentication
-- Firestore
-- Cloud Functions
-- cloud workout sync
-- multi-device sync
-- payments
-- subscriptions or unlock logic
-- tips/support payments
-- advertising
-- analytics SDKs
-- marketing pixels
-- AI coaching
-- adaptive programming
-- custom plan builder
-- custom exercise substitutions
-- nutrition tracking
-- cardio tracking
-- PWA install flow
-- full desktop dashboard layout
-- medical, rehabilitation, diagnosis, or treatment functionality
-
----
-
-## Known MVP Limitations
-
-Accepted current limitations:
-
-- Progress is local to the browser/device.
-- Clearing browser storage removes saved workout progress.
-- Clearing all site storage also removes the safety acknowledgement.
-- Desktop uses a centered mobile-first app shell, not a full desktop layout.
-- Phone landscape is usable but not a primary optimization target.
-- The app is not a PWA yet.
-- Vite may show a non-blocking chunk-size warning.
-- Automated tests cover workout progress and localization; live browser interactions and visual accessibility still require manual checks.
-- Accessibility work is a targeted limited-preview smoke, not formal WCAG certification or an exhaustive assistive-technology matrix.
-- The limited preview is intentionally being used to validate real-user comprehension, repeat use, and workout-flow usefulness.
-
----
-
-## Future Improvements
-
-Possible post-MVP directions:
-
-- PWA / standalone install experience
-- authentication and cloud sync
-- controlled exercise substitutions that preserve movement role and cycle logic
-- custom plan building
-- rest timer
-- deeper training history and analytics
-- training-history charts
-- machine setup guidance
-- rest/LISS module
-- improved desktop layout
-- broader automated browser coverage
-
-These are intentionally outside the current local-first MVP scope.
-
-Any future move into payments, subscriptions, supporter/tip flows, cloud accounts, analytics, health integrations, AI-generated coaching, or deliberate new geographic targeting should trigger a fresh product, privacy, safety, and release-readiness review.
-
----
-
-## What This Project Demonstrates
-
-This project was built as a complete product-style MVP, not only as a UI prototype or workout logging demo.
-
-### Product and UX thinking
-
-- translating training-domain rules into a clear user flow
-- defining one structured system with two plan options
-- combining prescribed structure with controlled schedule flexibility
-- designing for real-life interruptions and partial workouts
-- keeping the current and next meaningful actions visible
-- separating essential workout information from optional deeper education
-- using contextual guidance and progressive disclosure
-- modeling honest partial completion instead of forcing perfect states
-- maintaining a clear MVP boundary around local-first behavior
-- shipping a real product into limited external validation
-
-### Frontend architecture
-
-- React app architecture with route-based screens
-- Context + reducer state management
-- separation of static source data and runtime user progress
-- reducer-driven workout lifecycle transitions
-- versioned localStorage persistence and hydration
-- isolated validation of malformed stored plan progress
-- conservative previous-value carry-over logic
-- explicit completion modeling through performed-set checkboxes
-- route-safe active, finished, upcoming, and invalid states
-- separate safety acknowledgement persistence
-- reusable UI primitives and mobile-first interface design
-
-### Delivery and engineering discipline
-
-- structured source-of-truth project documentation
-- staged MVP development
-- final release-gate auditing
-- dependency and Hosting security review
-- accessibility regression smoke
-- lint, build, and audit verification
-- Firebase Hosting preview and production validation
-- GitHub Actions CI
-- production release tagging and GitHub Release workflow
-- explicit scope decisions, accepted limitations, and post-MVP boundaries
-
----
+The project is independently developed with AI-assisted implementation, investigation and review. Product scope, architectural decisions, acceptance criteria and release decisions remain owner-controlled. Automated review and test results are treated as evidence to examine, not a substitute for engineering judgment or real-user validation.
 
 ## License
 
 No open-source license has been selected for Cycle Coach.
 
-This repository is shared for review and portfolio purposes. No open-source license is granted by this repository; third-party dependencies remain governed by their own licenses.
+This repository is shared for review and portfolio purposes. No open-source license is granted by this repository; third-party dependencies remain governed by their respective licenses.
