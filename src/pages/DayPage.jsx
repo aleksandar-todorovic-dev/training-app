@@ -15,6 +15,7 @@ import { useAppState } from "../state/useAppState";
 import { getExerciseStatus } from "../utils/runtime/exerciseStatusHelpers";
 import { getCoreBlockStatus } from "../utils/runtime/coreStatusHelpers";
 import { getDayMode } from "../utils/runtime/dayModeHelpers";
+import { canFinishTrainingDay, getCurrentLifecycleCycle } from "../utils/runtime/cycleStatusHelpers";
 import { resolveCycleMethodBinding } from "../utils/runtime/advancedMethodContextHelpers.js";
 import { isPreacherMechanicalAddress, isPreacherMechanicalDefinition, isPushUpMechanicalAddress } from "../utils/runtime/advancedMethodValidation.js";
 import { getBoundPushUpBodyweightRow } from "../utils/runtime/advancedMethodHistoryHelpers.js";
@@ -154,13 +155,17 @@ function getProgressSegmentClass(status, isNext) {
  * new day logs from this page.
  */
 export default function DayPage() {
-  const { t } = useTranslation();
   const { planId, dayId } = useParams();
+  return <DayWorkout key={`${planId}/${dayId}`} planId={planId} dayId={dayId} />;
+}
+
+function DayWorkout({ planId, dayId }) {
+  const { t } = useTranslation();
   const navigate = useNavigate();
   const { state, dispatch, isPersistenceAvailable } = useAppState();
 
   const [isWarmupOpen, setIsWarmupOpen] = useState(false);
-  const [isFinishDayOpen, setIsFinishDayOpen] = useState(false);
+  const [finishDayCycle, setFinishDayCycle] = useState(null);
 
   const plan = getPlanById(planId);
   const dayDetails = getDayDetails(planId, dayId);
@@ -265,6 +270,12 @@ export default function DayPage() {
   const coreStatus = getCoreBlockStatus(coreBlockLog);
   const modeCopy = getModeCopy(dayMode);
   const isActiveDay = dayMode === "active";
+  const lifecycleCycle = getCurrentLifecycleCycle(plan, planProgress);
+  const canFinishDay = canFinishTrainingDay(plan, lifecycleCycle, dayId);
+  // Discard the confirmation when its cycle snapshot is replaced.
+  if (finishDayCycle && (!canFinishDay || finishDayCycle !== lifecycleCycle)) {
+    setFinishDayCycle(null);
+  }
 
   // Finish-day warnings are informational only.
   const missingValueWarningSummary = getMissingValueWarningSummary({
@@ -278,16 +289,18 @@ export default function DayPage() {
 
   // Finish day records day-level close intent and returns to Cycle.
   function handleConfirmFinishDay() {
+    if (!canFinishDay || finishDayCycle !== lifecycleCycle) return;
     dispatch({
       type: APP_ACTIONS.FINISH_DAY,
       payload: {
         planId,
         dayId,
+        expectedCycle: finishDayCycle,
         finishedAt: new Date().toISOString(),
       },
     });
 
-    setIsFinishDayOpen(false);
+    setFinishDayCycle(null);
     navigate(`/plan/${planId}/cycle`);
   }
 
@@ -476,19 +489,19 @@ export default function DayPage() {
                 <ChevronRight className="h-4 w-4 text-[#8B7450]" aria-hidden="true" />
               </button>
             </section>
-          ) : (
+          ) : canFinishDay ? (
             <section className="rounded-[1.25rem] border border-[#B8F36B]/24 bg-[#B8F36B]/[0.045] p-4 shadow-[0_18px_38px_rgba(0,0,0,0.22)]">
               <p className="text-[0.66rem] font-semibold uppercase tracking-[0.14em] text-[#C8F78F]">{t("Day checkpoint")}</p>
               <h2 className="mt-3 text-[1.45rem] font-semibold leading-tight tracking-tight text-[#F3F5F1]">{t("Ready to finish day")}</h2>
               <p className="mt-2 text-sm leading-6 text-[#AAB2BA]">{t("All main exercises are complete or closed. Review anything you need, then move the cycle forward when ready.")}</p>
               <button
                 type="button"
-                onClick={() => setIsFinishDayOpen(true)}
+                onClick={() => setFinishDayCycle(lifecycleCycle)}
                 className="mt-4 inline-flex min-h-12 w-full items-center justify-center rounded-xl bg-[#B8F36B] px-5 text-sm font-semibold text-[#0B0E11] transition duration-150 ease-out hover:bg-[#C8F78F] active:scale-[0.985] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C8F78F] focus-visible:ring-offset-2 focus-visible:ring-offset-[#151B19] motion-reduce:transition-none motion-reduce:active:scale-100"
               >{t("Finish day")}<CheckCircle2 className="ml-2 h-4 w-4" aria-hidden="true" />
               </button>
             </section>
-          )
+          ) : null
         ) : null}
 
         <SessionInfoCard
@@ -541,11 +554,11 @@ export default function DayPage() {
           </div>
         </section>
 
-        {isActiveDay && nextExercise ? (
+        {canFinishDay && nextExercise ? (
           <section className="border-t border-[#2A3138] pt-4">
             <button
               type="button"
-              onClick={() => setIsFinishDayOpen(true)}
+              onClick={() => setFinishDayCycle(lifecycleCycle)}
               className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl border border-[#3A434C] bg-[#13181D]/65 px-5 text-sm font-semibold text-[#AAB2BA] transition duration-150 ease-out hover:border-[#56616B] hover:bg-[#171D22] hover:text-[#F3F5F1] active:scale-[0.985] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#B8F36B]/55 focus-visible:ring-offset-2 focus-visible:ring-offset-[#070A0C] motion-reduce:transition-none motion-reduce:active:scale-100"
             >
               <CheckCircle2 className="h-4 w-4" aria-hidden="true" />{t("Finish day")}</button>
@@ -564,7 +577,7 @@ export default function DayPage() {
           />
         ) : null}
 
-        {isFinishDayOpen ? (
+        {finishDayCycle ? (
           <FinishDaySheet
             isPersistenceAvailable={isPersistenceAvailable}
             key="finish-day-sheet"
@@ -572,7 +585,7 @@ export default function DayPage() {
             progress={progress}
             hasCoreBlock={Boolean(coreBlock)}
             missingValueWarningSummary={missingValueWarningSummary}
-            onClose={() => setIsFinishDayOpen(false)}
+            onClose={() => setFinishDayCycle(null)}
             onConfirmFinish={handleConfirmFinishDay}
           />
         ) : null}

@@ -81,17 +81,31 @@ function catalog() {
   };
   return value;
 }
-const start = (state = structuredClone(initialState), planId = "bulk-pro") => appReducer(state,
-  { type: actions.START_PLAN_CYCLE, payload: { planId, startedAt: "synthetic-start" } });
 const cycle = (state, planId = "bulk-pro") => {
   const progress = state.progressByPlan[planId];
-  return progress.cycles[progress.currentCycleNumber];
+  return progress?.cycles[progress.currentCycleNumber] ?? null;
+};
+const start = (state = structuredClone(initialState), planId = "bulk-pro") => {
+  const expectedCycle = cycle(state, planId);
+  const startedAt = new Date(Date.UTC(2026, 10, 16, 10, 0, expectedCycle?.cycleNumber ?? 0)).toISOString();
+  return appReducer(state, { type: actions.START_PLAN_CYCLE, payload: { planId, expectedCycle, startedAt } });
 };
 function ensure(state, dayId = "d1", planId = "bulk-pro", exercises = null) {
   const dayDetails = getDay(planId, dayId);
   return appReducer(state, { type: actions.ENSURE_DAY_LOG, payload: {
     planId, dayDetails, exercises: exercises ?? getExercises(planId).filter((exercise) => dayDetails.exerciseIds.includes(exercise.id)),
   } });
+}
+const finishTime = (dayId) => `2026-11-16T11:0${dayId.slice(1)}:00Z`;
+function finish(state, dayId) {
+  const opened = ensure(state, dayId);
+  return appReducer(opened, { type: actions.FINISH_DAY, payload: {
+    planId: "bulk-pro", expectedCycle: cycle(opened), dayId, finishedAt: finishTime(dayId),
+  } });
+}
+function complete(state) {
+  return getPlan("bulk-pro").dayOrder.reduce((next, dayId) =>
+    cycle(next).dayLogs[dayId]?.finishedAt ? next : finish(next, dayId), state);
 }
 const address = (current) => ({ planId: "bulk-pro", cycle: current, dayId: "d1", exerciseId: "incline-db-press" });
 const inclineRows = (state) => cycle(state).dayLogs.d1.mainExerciseLogs["incline-db-press"].sets;
@@ -138,10 +152,11 @@ test("only a new cycle gains a fresh snapshot; legacy unvisited days never backf
   const opened = ensure(legacy, "d4");
   assert.equal(Object.hasOwn(cycle(opened), "methodBindings"), false);
   assert.equal(resolve({ ...address(cycle(opened)), dayId: "d4", exerciseId: "face-away-cable-curl" }).status, "unbound");
-  const next = start(freeze(opened));
+  const completed = complete(opened);
+  const next = start(freeze(completed));
   assert.equal(cycle(next).cycleNumber, 2);
   assert.deepEqual(cycle(next).methodBindings, expected);
-  assert.equal(next.progressByPlan["bulk-pro"].cycles[1], cycle(opened));
+  assert.equal(next.progressByPlan["bulk-pro"].cycles[1], cycle(completed));
   assert.equal(JSON.stringify(legacy), before);
   assert.deepEqual(cycle(next).dayLogs, {});
 });
@@ -150,9 +165,7 @@ test("a three-binding Bulk cycle keeps its snapshot when it first opens D5 and w
   let previous = start();
   cycle(previous).methodBindings = structuredClone(preActivationBindings);
   const snapshot = freeze(cycle(previous).methodBindings);
-  const finish = (state, dayId) => appReducer(state, { type: actions.FINISH_DAY,
-    payload: { planId: "bulk-pro", dayId, finishedAt: `closed-${dayId}` } });
-  for (const dayId of ["d1", "d2", "d3", "d4"]) previous = finish(ensure(previous, dayId), dayId);
+  for (const dayId of ["d1", "d2", "d3", "d4"]) previous = finish(previous, dayId);
   assert.equal(cycle(previous).currentDayId, "d5");
   assert.equal(cycle(previous).dayLogs.d5, undefined);
   const scope = { planId: "bulk-pro", dayId: "d5", exerciseId: clusterId };
@@ -163,9 +176,9 @@ test("a three-binding Bulk cycle keeps its snapshot when it first opens D5 and w
   const oldRows = cycle(opened).dayLogs.d5.mainExerciseLogs[clusterId].sets;
   assert.deepEqual(oldRows.map((row) => row.setIndex), [1, 2]);
   assert.ok(oldRows.every((row) => !Object.hasOwn(row, "methodLog")));
-  const completed = finish(ensure(finish(opened, "d5"), "d6"), "d6");
+  const completed = finish(finish(opened, "d5"), "d6");
   const archived = freeze(cycle(completed));
-  assert.equal(archived.completedAt, "closed-d6");
+  assert.equal(archived.completedAt, finishTime("d6"));
   const next = start(freeze(completed));
   assert.equal(cycle(next).cycleNumber, 2);
   assert.deepEqual(cycle(next).methodBindings, expected);
@@ -175,8 +188,6 @@ test("a three-binding Bulk cycle keeps its snapshot when it first opens D5 and w
 });
 
 test("first D3 visit preserves earlier snapshots and only a new cycle has a last-set Dropset binding", () => {
-  const finish = (state, dayId) => appReducer(ensure(state, dayId), { type: actions.FINISH_DAY,
-    payload: { planId: "bulk-pro", dayId, finishedAt: `closed-${dayId}` } });
   const resolveDropset = (state) => resolve({ planId: "bulk-pro", cycle: cycle(state), dayId: "d3", exerciseId: dropsetId });
   const rows = (state) => cycle(state).dayLogs.d3.mainExerciseLogs[dropsetId].sets;
   for (const previousBindings of [preActivationBindings, beforeDropsetBindings]) {
@@ -235,7 +246,7 @@ test("first visits, reload and archive preserve authentic three-, four-, five-, 
         assert.equal(rows.length, binding.setCount);
         assert.ok(rows.every((row) => !Object.hasOwn(row, "methodLog")));
       }
-      state = appReducer(state, { type: actions.FINISH_DAY, payload: { planId: "bulk-pro", dayId, finishedAt: `closed-${dayId}` } });
+      state = finish(state, dayId);
     }
     const restored = inspectStoredAppState(JSON.stringify({ version: 2, savedAt: "fixture", state }), 2);
     assert.equal(restored.status, "valid");
@@ -315,7 +326,7 @@ function mutateCatalog(mutate) {
 }
 
 test("failed live catalog validation rejects cycle creation with the same previous state", () => {
-  const state = freeze(ensure(start()));
+  const state = freeze(complete(ensure(start())));
   const before = JSON.stringify(state);
   const exercise = getExercises("bulk-pro").find((item) => item.id === "incline-db-press");
   const count = exercise.setCount;
@@ -482,11 +493,12 @@ test("main/Core progress, closure and field-by-field legacy carry-over remain in
   coreSet.isDone = true; coreSet.rir = "2";
   const progress = getProgress(cycle(state).dayLogs.d2, getDay("bulk-pro", "d2").exerciseIds);
   assert.equal(progress.performedCoreSetCount, 1); assert.equal(progress.performedMainSetCount, 0);
-  state = appReducer(state, { type: actions.FINISH_DAY, payload: { planId: "bulk-pro", dayId: "d1", finishedAt: "finished" } });
+  state = complete(state);
   const first = freeze(cycle(state));
   state = ensure(start(freeze(state)));
   assert.deepEqual(inclineRows(state)[2], { setIndex: 3, weight: "24", reps: "10", rir: "2", isDone: false });
   Object.assign(inclineRows(state)[2], { weight: "26", reps: "", rir: "", isDone: true });
+  state = complete(state);
   const second = freeze(cycle(state));
   state = ensure(start(freeze(state)));
   assert.deepEqual(inclineRows(state)[2], { setIndex: 3, weight: "26", reps: "10", rir: "2", isDone: false });

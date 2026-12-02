@@ -1,5 +1,6 @@
 import { performedSetLabel } from "../../i18n/translate.js";
 import { useTranslation } from "../../i18n/useTranslation";
+import { useIsPresent } from "motion/react";
 import {
   AlertTriangle,
   ArrowRight,
@@ -34,6 +35,7 @@ export default function FinishDaySheet({
   onConfirmFinish,
 }) {
   const { t } = useTranslation();
+  const isPresent = useIsPresent();
   if (!dayDetails) return null;
 
   const warningSummary = missingValueWarningSummary ?? {};
@@ -204,6 +206,7 @@ export default function FinishDaySheet({
 
       <footer className={UI_SHEET_FOOTER}>
         <PrimaryButton
+          disabled={!isPresent}
           onClick={onConfirmFinish}
           className="w-full gap-2"
         >{t("Finish and move on")}<ArrowRight className="h-4 w-4" aria-hidden="true" />

@@ -1,5 +1,4 @@
 import { useTranslation } from "../i18n/useTranslation";
-import { useMemo } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import {
   Check,
@@ -18,6 +17,7 @@ import { useAppState } from "../state/useAppState";
 import { getDayDetails } from "../data/dayDetails";
 import { getPlanById } from "../data/plans";
 import { getCycleSummary } from "../utils/runtime/cycleSummaryHelpers";
+import { getCurrentLifecycleCycle, getStartableCycleNumber, isCompletedTrainingCycle } from "../utils/runtime/cycleStatusHelpers";
 
 const PLAN_META = {
   "bulk-pro": {
@@ -141,20 +141,12 @@ export default function EndCyclePage() {
   const plan = getPlanById(planId);
   const planProgress = state.progressByPlan[planId];
   const currentCycleNumber = planProgress?.currentCycleNumber ?? 1;
-  const nextCycleNumber = currentCycleNumber + 1;
-  const currentCycle = planProgress?.cycles?.[currentCycleNumber] ?? null;
-  const isCycleComplete = Boolean(currentCycle?.completedAt);
+  const currentCycle = getCurrentLifecycleCycle(plan, planProgress);
+  const isCycleComplete = isCompletedTrainingCycle(plan, currentCycle);
+  const nextCycleNumber = currentCycle && getStartableCycleNumber(plan, state.progressByPlan, currentCycle);
   const meta = PLAN_META[planId] ?? PLAN_META["bulk-pro"];
 
-  const dayDetailsList = useMemo(() => {
-    if (!plan) {
-      return [];
-    }
-
-    return plan.dayOrder
-      .map((dayId) => getDayDetails(planId, dayId))
-      .filter(Boolean);
-  }, [plan, planId]);
+  const dayDetailsList = plan?.dayOrder.map((dayId) => getDayDetails(planId, dayId)).filter(Boolean) ?? [];
 
   const cycleSummary = getCycleSummary({
     cycle: currentCycle,
@@ -185,10 +177,12 @@ export default function EndCyclePage() {
   const coreWorkTone = !hasLoggedCoreWork ? "neutral" : "core";
 
   function handleStartNewCycle() {
+    if (nextCycleNumber === null) return;
     dispatch({
       type: APP_ACTIONS.START_PLAN_CYCLE,
       payload: {
         planId,
+        expectedCycle: currentCycle,
         startedAt: new Date().toISOString(),
       },
     });
@@ -347,35 +341,39 @@ export default function EndCyclePage() {
           </div>
         </section>
 
-        <section className="rounded-[1.35rem] border border-[#3A434C] bg-[#171D22] p-5 shadow-[0_18px_40px_rgba(0,0,0,0.24)]">
-          <div className="flex items-start justify-between gap-4">
-            <div>
-              <p className="text-[0.68rem] font-semibold uppercase tracking-[0.13em] text-[#C8F78F]">{t("Next cycle")}</p>
-              <h2 className="mt-2 text-2xl font-semibold tracking-[-0.025em] text-[#F3F5F1]">{t("Cycle {value0} is ready.", { value0: nextCycleNumber })}</h2>
+        {nextCycleNumber === null ? (
+          <p className="text-sm text-[#AAB2BA]">{t("Cycle unavailable")}</p>
+        ) : (
+          <section className="rounded-[1.35rem] border border-[#3A434C] bg-[#171D22] p-5 shadow-[0_18px_40px_rgba(0,0,0,0.24)]">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <p className="text-[0.68rem] font-semibold uppercase tracking-[0.13em] text-[#C8F78F]">{t("Next cycle")}</p>
+                <h2 className="mt-2 text-2xl font-semibold tracking-[-0.025em] text-[#F3F5F1]">{t("Cycle {value0} is ready.", { value0: nextCycleNumber })}</h2>
+              </div>
+
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#B8F36B]/28 bg-[#B8F36B]/[0.08] text-[#C8F78F]">
+                <RotateCcw className="h-4 w-4" aria-hidden="true" />
+              </span>
             </div>
 
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#B8F36B]/28 bg-[#B8F36B]/[0.08] text-[#C8F78F]">
-              <RotateCcw className="h-4 w-4" aria-hidden="true" />
-            </span>
-          </div>
+            <p className="mt-3 text-sm leading-6 text-[#AAB2BA]">{t("Start again at D1. The latest available main-set values remain references for the new cycle.")}</p>
 
-          <p className="mt-3 text-sm leading-6 text-[#AAB2BA]">{t("Start again at D1. The latest available main-set values remain references for the new cycle.")}</p>
+            <div className="mt-5 flex items-center gap-2 text-xs font-medium text-[#8F9A91]">
+              <Check className="h-3.5 w-3.5 text-[#79C89A]" aria-hidden="true" />{t("Previous values as references")}</div>
 
-          <div className="mt-5 flex items-center gap-2 text-xs font-medium text-[#8F9A91]">
-            <Check className="h-3.5 w-3.5 text-[#79C89A]" aria-hidden="true" />{t("Previous values as references")}</div>
+            <div className="mt-5 flex flex-col gap-3">
+              <PrimaryButton
+                className="w-full"
+                onClick={handleStartNewCycle}
+              >{t("Start Cycle {value0}", { value0: nextCycleNumber })}</PrimaryButton>
 
-          <div className="mt-5 flex flex-col gap-3">
-            <PrimaryButton
-              className="w-full"
-              onClick={handleStartNewCycle}
-            >{t("Start Cycle {value0}", { value0: nextCycleNumber })}</PrimaryButton>
-
-            <SecondaryButton
-              to={`/plan/${planId}/cycle`}
-              className="w-full"
-            >{t("Review days")}</SecondaryButton>
-          </div>
-        </section>
+              <SecondaryButton
+                to={`/plan/${planId}/cycle`}
+                className="w-full"
+              >{t("Review days")}</SecondaryButton>
+            </div>
+          </section>
+        )}
       </div>
     </AppShell>
   );

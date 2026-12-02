@@ -28,6 +28,7 @@ import GuardState from "../components/common/GuardState";
 import FirstStartSafetySheet from "../components/system/FirstStartSafetySheet";
 import { getPlanById } from "../data/plans";
 import { getDaysByPlanId } from "../data/days";
+import { getCurrentLifecycleCycle, getStartableCycleNumber } from "../utils/runtime/cycleStatusHelpers";
 import { revealPanelVariants } from "../styles/motion";
 import {
   hasStoredSafetyAcknowledgement,
@@ -217,8 +218,12 @@ function CycleProgress({ value, total, meta }) {
  * state.
  */
 export default function PlanOverviewPage() {
-  const { t } = useTranslation();
   const { planId } = useParams();
+  return <PlanOverview key={planId} planId={planId} />;
+}
+
+function PlanOverview({ planId }) {
+  const { t } = useTranslation();
   const navigate = useNavigate();
   const { state, dispatch } = useAppState();
   const [pendingPrimaryCta, setPendingPrimaryCta] = useState(null);
@@ -229,9 +234,9 @@ export default function PlanOverviewPage() {
 
   const planProgress = state.progressByPlan[planId];
   const currentCycleNumber = planProgress?.currentCycleNumber;
-  const currentCycle = currentCycleNumber
-    ? planProgress?.cycles?.[currentCycleNumber]
-    : null;
+  const currentCycle = getCurrentLifecycleCycle(plan, planProgress);
+  const canStartFirstCycle = getStartableCycleNumber(plan, state.progressByPlan, null) === 1;
+  if (isSafetyNoticeOpen && !canStartFirstCycle) setIsSafetyNoticeOpen(false);
 
   const totalTrainingDays = days.length || 6;
   const closedTrainingDays = currentCycle
@@ -244,6 +249,17 @@ export default function PlanOverviewPage() {
         eyebrow={t("Plan unavailable")}
         title={t("This training plan could not be loaded.")}
         description={t("Return home and choose one of the current structured plans to continue.")}
+        primaryTo="/"
+        primaryLabel={t("Back to home")}
+      />
+    );
+  }
+
+  if (!currentCycle && !canStartFirstCycle) {
+    return (
+      <GuardState
+        title={t("Cycle unavailable")}
+        context={t(plan.name)}
         primaryTo="/"
         primaryLabel={t("Back to home")}
       />
@@ -290,6 +306,7 @@ export default function PlanOverviewPage() {
       type: APP_ACTIONS.START_PLAN_CYCLE,
       payload: {
         planId: plan.id,
+        expectedCycle: null,
         startedAt: new Date().toISOString(),
       },
     });
@@ -310,6 +327,7 @@ export default function PlanOverviewPage() {
   }
 
   function handleSafetyConfirm() {
+    if (!isSafetyNoticeOpen || !canStartFirstCycle) return;
     saveSafetyAcknowledgement();
     setIsSafetyNoticeOpen(false);
     startCycle();
@@ -537,7 +555,7 @@ export default function PlanOverviewPage() {
         </Link>
 
         <FirstStartSafetySheet
-          isOpen={isSafetyNoticeOpen}
+          isOpen={isSafetyNoticeOpen && canStartFirstCycle}
           onClose={() => setIsSafetyNoticeOpen(false)}
           onConfirm={handleSafetyConfirm}
         />

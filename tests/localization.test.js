@@ -197,15 +197,26 @@ test("all source data and UI copy have Serbian catalog entries", () => {
 
 function workout(planId) {
   let state = structuredClone(appInitialState);
-  const send = (type, payload = {}) => { state = appReducer(state, { type, payload: { planId, ...payload } }); };
+  const cycle = () => {
+    const progress = state.progressByPlan[planId];
+    return progress?.cycles[progress.currentCycleNumber] ?? null;
+  };
+  const send = (type, payload = {}) => {
+    state = appReducer(state, { type, payload: { planId, expectedCycle: cycle(), ...payload } });
+  };
   const ensure = (dayId) => {
     const dayDetails = getDayDetails(planId, dayId);
     send(actions.ENSURE_DAY_LOG, { dayId, dayDetails, exercises: getExercisesForDay(planId, dayDetails.exerciseIds) });
   };
-  const cycle = () => { const progress = state.progressByPlan[planId]; return progress.cycles[progress.currentCycleNumber]; };
+  const closeCycle = () => {
+    for (const dayId of getPlanById(planId).dayOrder) {
+      ensure(dayId);
+      send(actions.FINISH_DAY, { dayId, finishedAt: "2026-11-01T11:00:00Z" });
+    }
+  };
   send(actions.START_PLAN_CYCLE, { startedAt: "2026-11-01T10:00:00Z" });
   ensure("d1");
-  return { state: () => state, send, ensure, cycle };
+  return { state: () => state, send, ensure, cycle, closeCycle };
 }
 function render(name, state, locale, path = "/", url = "/", props = {}) {
   return renderToStaticMarkup(h(LocaleContext.Provider, { value: { locale, t: createTranslator(locale), setLocale: () => {}, isLocalePersistenceAvailable: true } },
@@ -315,14 +326,14 @@ for (const planId of ["bulk-pro", "cut-pro"]) {
           w.send(actions.ENSURE_CORE_BLOCK_LOG, { dayId, coreBlock: block, coreExercises });
           w.send(actions.TOGGLE_CORE_SET_DONE, { dayId, coreExerciseId: coreExercises[0].id, setIndex: 1 });
         }
-        w.send(actions.FINISH_DAY, { dayId, finishedAt: `closed-${dayId}` });
+        w.send(actions.FINISH_DAY, { dayId, finishedAt: "2026-11-01T11:00:00Z" });
       }
       verify();
       const completed = JSON.stringify(w.cycle());
       const html = render("EndCyclePage", w.state(), "sr-Latn", "/plan/:planId/end-cycle", `/plan/${planId}/end-cycle`);
       assert.match(html, /Ciklus 1 je zatvoren/);
       localized(html);
-      w.send(actions.START_PLAN_CYCLE, { startedAt: "cycle-two" });
+      w.send(actions.START_PLAN_CYCLE, { startedAt: "2026-11-02T10:00:00Z" });
       w.ensure("d1");
       verify();
       assert.equal(JSON.stringify(w.state().progressByPlan[planId].cycles[1]), completed);
@@ -399,7 +410,7 @@ for (const planId of ["bulk-pro", "cut-pro"]) {
     assert.match(html, /Označi seriju 1 kao neodrađenu/);
     assert.match(html, /Serija 1: težina/);
     assert.match(html, /value="60"/);
-    w.send(actions.FINISH_DAY, { dayId: "d1", finishedAt: "closed-day" });
+    w.send(actions.FINISH_DAY, { dayId: "d1", finishedAt: "2026-11-01T11:00:00Z" });
     w.ensure("d2");
     const day = getDayDetails(planId, "d2");
     const block = getCoreBlockById(day.coreBlockId);
@@ -420,7 +431,7 @@ for (const planId of ["bulk-pro", "cut-pro"]) {
     assert.match(html, /Odrađena 1 Core serija/);
     assert.match(html, /Završene glavne vežbe: 0\/9/);
     assert.equal(JSON.stringify(w.state()), snapshot);
-    w.send(actions.FINISH_DAY, { dayId: "d2", finishedAt: "core-only-day" });
+    w.send(actions.FINISH_DAY, { dayId: "d2", finishedAt: "2026-11-01T11:00:00Z" });
     html = render("CyclePage", w.state(), "sr-Latn", "/plan/:planId/cycle", `/plan/${planId}/cycle`);
     assert.match(html, /Zatvoreno · Delimično odrađeno · Odrađena 1 glavna serija/);
     assert.match(html, /Zatvoreno · Odrađeno 0 glavnih serija/);
@@ -437,7 +448,7 @@ for (const [exerciseId, dayId, setIndex, phaseId, field] of [
     const w = workout("bulk-pro");
     if (dayId === "d4") {
       for (const day of ["d1", "d2", "d3"]) {
-        w.ensure(day); w.send(actions.FINISH_DAY, { dayId: day, finishedAt: `finished-${day}` });
+        w.ensure(day); w.send(actions.FINISH_DAY, { dayId: day, finishedAt: "2026-11-01T11:00:00Z" });
       }
       w.ensure(dayId);
     }
@@ -482,7 +493,8 @@ for (const [exerciseId, phaseId, field] of [
     const previous = w.cycle().dayLogs.d1.mainExerciseLogs[exerciseId].sets.at(-1);
     Object.assign(previous, { weight: "24", reps: "10", rir: "", isDone: false,
       methodLog: { choice: "record", phases: { [phaseId]: { execution: "performed", [field]: "0" } } } });
-    w.send(actions.START_PLAN_CYCLE, { startedAt: "second-cycle" }); w.ensure("d1");
+    w.closeCycle();
+    w.send(actions.START_PLAN_CYCLE, { startedAt: "2026-11-02T10:00:00Z" }); w.ensure("d1");
     const current = w.cycle().dayLogs.d1.mainExerciseLogs[exerciseId].sets.at(-1);
     current.weight = "30";
     for (const record of [undefined, {choice:"skip",phases:{}}, ...["unconfirmed", "partial", "performed"].map((execution) => ({choice:"record",phases:{[phaseId]:{execution,[field]:"8"}}}))]) {
@@ -597,7 +609,7 @@ test("method-only closed cycle scopes the EN/SR recap to main/Core evidence", as
   const method = {choice:'record',phases:{'extra-reps':{execution:'performed',reps:'0',restSeconds:''}}};
   w.cycle().dayLogs.d1.mainExerciseLogs['incline-db-press'].sets[2].methodLog = method;
   for (const dayId of ['d1','d2','d3','d4','d5','d6']) {
-    w.ensure(dayId); w.send(actions.FINISH_DAY,{dayId,finishedAt:`closed-${dayId}`});
+    w.ensure(dayId); w.send(actions.FINISH_DAY,{dayId,finishedAt:"2026-11-01T11:00:00Z"});
   }
   const {getCycleSummary} = await vite.ssrLoadModule('/src/utils/runtime/cycleSummaryHelpers.js');
   const summary = getCycleSummary({cycle:w.cycle(),dayDetailsList:getDayDetailsByPlanId('bulk-pro')});
@@ -612,7 +624,7 @@ test("method-only closed cycle scopes the EN/SR recap to main/Core evidence", as
     assert.ok(!html.includes('No workout values were logged') && !html.includes('without new workout values'));
   }
   assert.equal(JSON.stringify(w.state()),before);
-  w.send(actions.START_PLAN_CYCLE,{startedAt:'next-cycle'});w.ensure('d1');
+  w.send(actions.START_PLAN_CYCLE,{startedAt:"2026-11-02T10:00:00Z"});w.ensure('d1');
   const row=w.cycle().dayLogs.d1.mainExerciseLogs['incline-db-press'].sets[2];
   assert.equal(row.methodLog,undefined);assert.equal(row.isDone,false);
   assert.equal(w.state().progressByPlan['bulk-pro'].cycles[1].dayLogs.d1.mainExerciseLogs['incline-db-press'].sets[2].methodLog,method);

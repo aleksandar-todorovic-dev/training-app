@@ -52,7 +52,7 @@ const currentBulkBindings = { ...beforePushUp.exercises, [pushUpId]: pushUpBindi
 const harness = `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="icon" href="data:,"></head><body><div id="root"></div><script type="module">
 import React, { useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
-import { MemoryRouter, Routes, Route, useNavigate } from 'react-router-dom';
+import { MemoryRouter, Routes, Route, useLocation, useNavigate } from 'react-router-dom';
 import { AppStateProvider } from '/src/state/AppStateProvider.jsx';
 import { AppStateContext } from '/src/state/AppStateContext.js';
 import { useAppState } from '/src/state/useAppState.js';
@@ -66,7 +66,8 @@ import EndCyclePage from '/src/pages/EndCyclePage.jsx';
 import '/src/index.css';
 function Probe() {
   const context = useAppState(); const navigate = useNavigate();
-  useEffect(() => { window.__qa = context; window.__navigate = navigate; });
+  const { pathname } = useLocation();
+  useEffect(() => { window.__qa = context; window.__navigate = navigate; window.__qaPath = pathname; });
   return React.createElement(AppStateContext.Provider, { value: {...context, dispatch(action) { window.__actions.push(action);
     if (window.__beforeMethod && action.type === "UPDATE_EXERCISE_METHOD") {
       context.dispatch(window.__beforeMethod); delete window.__beforeMethod;
@@ -105,17 +106,37 @@ test("isolated Chrome: advanced method UI, cycle lifecycle and mobile layout", {
     const [{ appReducer }, { APP_ACTIONS: actions }, { appInitialState }, { getDayDetails }, { getExercisesForDay }] = await Promise.all([
       "state/appReducer.js", "state/appActions.js", "state/appInitialState.js", "data/dayDetails/index.js", "data/exercises/index.js",
     ].map(load));
+    const dayOrder = ["d1", "d2", "d3", "d4", "d5", "d6"];
+    const planCycle = (state, planId) => {
+      const progress = state.progressByPlan[planId];
+      return progress?.cycles[progress.currentCycleNumber] ?? null;
+    };
+    function prepareDay(state, planId, dayId) {
+      const dayDetails = getDayDetails(planId, dayId);
+      return appReducer(state, { type: actions.ENSURE_DAY_LOG, payload: {
+        planId, dayDetails, exercises: getExercisesForDay(planId, dayDetails.exerciseIds),
+      } });
+    }
+    function closeFixtureDay(state, planId, dayId) {
+      const opened = prepareDay(state, planId, dayId);
+      return appReducer(opened, { type: actions.FINISH_DAY, payload: {
+        planId, dayId, expectedCycle: planCycle(opened, planId), finishedAt: `2026-11-17T11:0${dayId.slice(1)}:00Z`,
+      } });
+    }
     function fixture(planId = "bulk-pro", dayId = "d1", previous = structuredClone(appInitialState)) {
       let state = previous;
-      const send = (type, payload) => { state = appReducer(state, { type, payload: { planId, ...payload } }); };
-      const number = (previous.progressByPlan[planId]?.currentCycleNumber ?? 0) + 1;
-      send(actions.START_PLAN_CYCLE, { startedAt: new Date(Date.UTC(2026, 10, 17, 10, 0, number - 1)).toISOString().replace(".000Z", "Z") });
+      for (const day of dayOrder) {
+        const current = planCycle(state, planId);
+        if (current && !current.dayLogs[day]?.finishedAt) state = closeFixtureDay(state, planId, day);
+      }
+      const expectedCycle = planCycle(state, planId);
+      const number = (expectedCycle?.cycleNumber ?? 0) + 1;
+      const startedAt = new Date(Date.UTC(2026, 10, 17, 10, 0, number - 1)).toISOString().replace(".000Z", "Z");
+      state = appReducer(state, { type: actions.START_PLAN_CYCLE, payload: { planId, expectedCycle, startedAt } });
       if (syntheticPushUp && planId === "bulk-pro") state.progressByPlan[planId].cycles[number].methodBindings.exercises[pushUpId] = pushUpBinding;
-      for (const day of ["d1", "d2", "d3", "d4", "d5", "d6"]) {
-        const dayDetails = getDayDetails(planId, day);
-        send(actions.ENSURE_DAY_LOG, { dayDetails, exercises: getExercisesForDay(planId, dayDetails.exerciseIds) });
-        if (day === dayId) break;
-        send(actions.FINISH_DAY, { dayId: day, finishedAt: `synthetic-${day}` });
+      for (const day of dayOrder) {
+        if (day === dayId) return prepareDay(state, planId, day);
+        state = closeFixtureDay(state, planId, day);
       }
       return state;
     }
@@ -195,7 +216,13 @@ test("isolated Chrome: advanced method UI, cycle lifecycle and mobile layout", {
             const r = el.getBoundingClientRect();
             const x = r.x + r.width / 2;
             const y = r.y + r.height / 2;
-            if (el.contains(document.elementFromPoint(x, y))) return {x,y};
+            if (el.contains(document.elementFromPoint(x, y))) {
+              await new Promise(requestAnimationFrame);
+              const next = el.getBoundingClientRect();
+              if (Math.abs(next.x + next.width / 2 - x) < 1 &&
+                  Math.abs(next.y + next.height / 2 - y) < 1 &&
+                  el.contains(document.elementFromPoint(x, y))) return {x,y};
+            }
           }
           await new Promise(requestAnimationFrame);
         } while (performance.now() < deadline);
@@ -693,7 +720,7 @@ test("isolated Chrome: advanced method UI, cycle lifecycle and mobile layout", {
     await t.test("finished day accepts method edits without changing closure; ordinary and Cut sets stay ordinary", async () => {
       const state = fixture("bulk-pro", "d4");
       await seed(state); await open(); await fill("reps", "1");
-      assert.equal(await evaluate("window.__qa.state.progressByPlan['bulk-pro'].cycles[1].dayLogs.d1.finishedAt"), "synthetic-d1");
+      assert.equal(await evaluate("window.__qa.state.progressByPlan['bulk-pro'].cycles[1].dayLogs.d1.finishedAt"), "2026-11-17T11:01:00Z");
       assert.equal(await evaluate("document.body.innerText.includes('Return to day')"), true);
       await seed(fixture(), route("smith-bench-press"));
       assert.equal(await evaluate("document.querySelector('[data-method-set]')===null && Boolean(document.querySelector('input[name=\"set-1-reps\"]'))"), true);
@@ -724,12 +751,75 @@ test("isolated Chrome: advanced method UI, cycle lifecycle and mobile layout", {
     await t.test("a captured UI action cannot edit a later cycle", async () => {
       await seed(fixture()); await open(); await fill("reps", "3");
       const oldAction = await evaluate("window.__actions.find(a=>a.type==='UPDATE_EXERCISE_METHOD')");
-      await evaluate("window.__qa.dispatch({type:'START_PLAN_CYCLE',payload:{planId:'bulk-pro',startedAt:'later-cycle'}})");
-      await settle();
+      for (const dayId of dayOrder) {
+        await evaluate(`void window.__navigate('/plan/bulk-pro/day/${dayId}')`);
+        await click("button", "Finish day");
+        await click('[role="dialog"] button', "Finish and move on");
+      }
+      await evaluate("void window.__navigate('/plan/bulk-pro/end-cycle')");
+      await click("button", "Start Cycle 2");
+      await click('a[href="/plan/bulk-pro/day/d1"]:not([aria-current])');
+      await wait("Boolean(window.__qa.state.progressByPlan['bulk-pro'].cycles[2].dayLogs.d1)");
       const before = await read();
       await evaluate(`window.__qa.dispatch(${JSON.stringify(oldAction)})`); await settle();
       assert.equal(await read(), before);
       assert.equal(await evaluate("window.__qa.state.progressByPlan['bulk-pro'].currentCycleNumber"), 2);
+    });
+    await t.test("rejected lifecycle intents keep the same provider state and write zero V2 bytes", async () => {
+      for (const planId of ["bulk-pro", "cut-pro"]) {
+        const dayPath = `/plan/${planId}/day/d1`;
+        await seed(fixture(planId), dayPath);
+        await click("button", "Finish day");
+        await click('[role="dialog"] button', "Finish and move on");
+        await wait("window.__actions.some(action => action.type === 'FINISH_DAY') && window.__writes.length === 1");
+        const before = await read();
+        await evaluate(`(() => {
+          const { state, dispatch } = window.__qa;
+          window.__beforeLifecycle = state;
+          window.__writes.length = 0;
+          const planId = ${JSON.stringify(planId)};
+          const expectedCycle = state.progressByPlan[planId].cycles[1];
+          const timestamp = '2026-11-18T10:00:00Z';
+          const oldFinish = window.__actions.find(action => action.type === 'FINISH_DAY');
+          dispatch({ ...oldFinish, payload: { ...oldFinish.payload, finishedAt: timestamp } });
+          dispatch({ type: 'FINISH_DAY', payload: { planId, expectedCycle, dayId: 'd1', finishedAt: timestamp } });
+          dispatch({ type: 'START_PLAN_CYCLE', payload: { planId, expectedCycle, startedAt: timestamp } });
+          dispatch({ type: 'START_PLAN_CYCLE', payload: { planId, expectedCycle: null, startedAt: timestamp } });
+        })()`);
+        await settle();
+        assert.equal(await evaluate("window.__qa.state === window.__beforeLifecycle"), true);
+        assert.deepEqual(await evaluate("window.__writes"), []);
+        assert.equal(await read(), before);
+      }
+    });
+    await t.test("reset on the same day route discards confirmation even when Cycle 1 and its timestamp repeat", async () => {
+      await seed(fixture(), "/plan/bulk-pro/day/d1");
+      await click("button", "Finish day");
+      await wait("Boolean(document.querySelector('#finish-day-sheet-title'))");
+      await evaluate(`(() => {
+        window.__oldCycle = window.__qa.state.progressByPlan['bulk-pro'].cycles[1];
+        window.__qa.resetProgress();
+      })()`);
+      await wait("!window.__qa.state.progressByPlan['bulk-pro'] && !document.querySelector('#finish-day-sheet-title')");
+      await evaluate(`window.__qa.dispatch({ type: 'START_PLAN_CYCLE', payload: {
+        planId: 'bulk-pro', expectedCycle: null, startedAt: window.__oldCycle.startedAt,
+      } })`);
+      await wait("Boolean(window.__qa.state.progressByPlan['bulk-pro']?.cycles[1].dayLogs.d1)");
+      await settle();
+      assert.equal(await evaluate("document.querySelector('#finish-day-sheet-title')"), null);
+      const before = await read();
+      await evaluate(`(() => {
+        window.__writes.length = 0;
+        window.__qa.dispatch({ type: 'FINISH_DAY', payload: {
+          planId: 'bulk-pro', dayId: 'd1', expectedCycle: window.__oldCycle, finishedAt: '2026-11-18T10:00:00Z',
+        } });
+      })()`);
+      await settle();
+      assert.equal(await read(), before);
+      assert.deepEqual(await evaluate("window.__writes"), []);
+      await click("button", "Finish day");
+      await click('[role="dialog"] button', "Finish and move on");
+      await wait("window.__qa.state.progressByPlan['bulk-pro'].cycles[1].currentDayId === 'd2'");
     });
     await t.test("both remaining pilots use their own fields and targets", async () => {
       await seed(fixture(), route("cable-stretch-fly")); await open(); await fill("durationSeconds", "8");
@@ -951,11 +1041,7 @@ test("isolated Chrome: advanced method UI, cycle lifecycle and mobile layout", {
         }
         let state=fixture(planId);
         if (planId==='bulk-pro') state.progressByPlan[planId].cycles[1].dayLogs.d1.mainExerciseLogs['incline-db-press'].sets[2].methodLog={choice:'record',phases:{'extra-reps':{execution:'performed',reps:'0'}}};
-        for (const dayId of ['d1','d2','d3','d4','d5','d6']) {
-          const dayDetails=getDayDetails(planId,dayId);
-          state=appReducer(state,{type:actions.ENSURE_DAY_LOG,payload:{planId,dayDetails,exercises:getExercisesForDay(planId,dayDetails.exerciseIds)}});
-          state=appReducer(state,{type:actions.FINISH_DAY,payload:{planId,dayId,finishedAt:`closed-${dayId}`}});
-        }
+        for (const dayId of dayOrder) state = closeFixtureDay(state, planId, dayId);
         await seed(state,`/plan/${planId}/end-cycle`,locale);
         const original=await read();const t=createTranslator(locale);
         assert.ok((await evaluate('document.body.innerText')).includes(t('No performed main/Core values in this recap')));
@@ -1021,10 +1107,18 @@ test("isolated Chrome: advanced method UI, cycle lifecycle and mobile layout", {
       .cycles[number].dayLogs.d5.mainExerciseLogs[clusterId].sets;
     const burstOf = (row) => row.methodLog?.phases["additional-burst"];
     const finishDay = async () => {
+      const pathname = await evaluate("window.__qaPath");
+      const [, , planId, , dayId] = pathname.split("/");
+      const plan = `window.__qa.state.progressByPlan[${JSON.stringify(planId)}]`;
       await click("button", "Finish day");
       await click('[role="dialog"] button', "Finish and move on");
+      await wait(`window.__qaPath === '/plan/${planId}/cycle' && Boolean(${plan}.cycles[${plan}.currentCycleNumber].dayLogs[${JSON.stringify(dayId)}].finishedAt)`);
     };
-    const enterDay = (day) => click(`a[href="/plan/bulk-pro/day/${day}"]:not([aria-current])`);
+    const enterDay = async (day) => {
+      const pathname = `/plan/bulk-pro/day/${day}`;
+      await click(`a[href="${pathname}"]:not([aria-current])`);
+      await wait(`window.__qaPath === ${JSON.stringify(pathname)}`);
+    };
     async function openCluster(number) {
       await enterDay("d5");
       await wait(`Boolean(window.__qa.state.progressByPlan['bulk-pro'].cycles[${number}].dayLogs.d5)`);
@@ -1100,6 +1194,7 @@ test("isolated Chrome: advanced method UI, cycle lifecycle and mobile layout", {
     });
 
     await t.test("new Bulk cycle: start, reach D5, preserve both Cluster logs in V2, and reference them in Cycle 2", async () => {
+      await call("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
       await seed(structuredClone(appInitialState), "/plan/bulk-pro");
       await click("a", "Start Cycle 1");
       await click('[role="dialog"] button', "I understand — start cycle");

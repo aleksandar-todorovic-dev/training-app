@@ -68,10 +68,12 @@ function freeze(value) {
 }
 const cycle = (state, planId = "bulk-pro") => {
   const progress = state.progressByPlan[planId];
-  return progress.cycles[progress.currentCycleNumber];
+  return progress?.cycles[progress.currentCycleNumber] ?? null;
 };
-function start(state = structuredClone(initialState), startedAt = "2026-11-16T10:00:00Z", planId = "bulk-pro") {
-  return appReducer(state, { type: actions.START_PLAN_CYCLE, payload: { planId, startedAt } });
+function start(state = structuredClone(initialState), startedAt, planId = "bulk-pro") {
+  const expectedCycle = cycle(state, planId);
+  const time = startedAt ?? new Date(Date.UTC(2026, 10, 16 + (expectedCycle?.cycleNumber ?? 0), 10)).toISOString();
+  return appReducer(state, { type: actions.START_PLAN_CYCLE, payload: { planId, expectedCycle, startedAt: time } });
 }
 function ensure(state, dayId = "d1", planId = "bulk-pro") {
   const dayDetails = getDay(planId, dayId);
@@ -197,7 +199,7 @@ test("seconds use the accepted 999 upper bound without deriving execution from n
 test("stale actions fail after advancement and after reset/restarted Cycle 1", () => {
   const first = workout();
   const stale = payload(first);
-  const advanced = ensure(start(freeze(first), "2026-11-17T10:00:00Z"));
+  const advanced = ensure(start(freeze(advanceTo(first)), "2026-11-17T10:00:00Z"));
   reject(advanced, stale);
   assert.equal(Object.hasOwn(row(advanced), "methodLog"), false);
   const reset = appReducer(advanced, { type: actions.RESET_APP_STATE });
@@ -212,14 +214,14 @@ test("unstarted plans and archived-only action contexts cannot receive method up
   reject(structuredClone(initialState), valid);
   const archived = workout();
   const stale = payload(archived);
-  const next = start(freeze(archived), "next-start");
+  const next = start(freeze(advanceTo(archived)));
   reject(next, stale);
   assert.deepEqual(cycle(next).dayLogs, {});
 });
 
 test("selected plan preference is not ownership; valid edits can target another active plan", () => {
   let state = workout();
-  state = start(state, "cut-start", "cut-pro");
+  state = start(state, undefined, "cut-pro");
   state = ensure(state, "d1", "cut-pro");
   assert.equal(state.selectedPlanId, "cut-pro");
   assert.ok(row(update(freeze(state), metric())).methodLog);
@@ -280,7 +282,7 @@ test("finished days stay editable within the current cycle without changing life
   state = appReducer(state, { type: actions.ENSURE_CORE_BLOCK_LOG, payload: {
     planId: "bulk-pro", dayId: "d2", coreBlock: block, coreExercises: getCoreExercises(block.exerciseIds),
   } });
-  state = appReducer(state, { type: actions.FINISH_DAY, payload: { planId: "bulk-pro", dayId: "d1", finishedAt: "closed-day" } });
+  state = finishDay(state, "d1");
   cycle(state).dayLogs.d1.mainExerciseLogs[incline.exerciseId].closedAt = "closed-exercise";
   const original = freeze(state);
   const beforeProgress = getProgress(cycle(state).dayLogs.d1, getDay("bulk-pro", "d1").exerciseIds);
@@ -323,8 +325,9 @@ test("base Done/undo, closure, new cycles and standard carry-over never transfer
     payload: { planId: "bulk-pro", dayId: "d1", exerciseId: incline.exerciseId, setIndex: 3, field: "weight", value: "24" } });
   assert.equal(row(state).methodLog, method);
   state = appReducer(state, toggle);
+  state = advanceTo(state);
   const first = cycle(state);
-  state = ensure(start(freeze(state), "next-cycle"));
+  state = ensure(start(freeze(state)));
   assert.deepEqual(row(state), { setIndex: 3, weight: "24", reps: "10", rir: "2", isDone: false });
   const context = { cycles: state.progressByPlan["bulk-pro"].cycles, currentCycleNumber: 2,
     dayId: "d1", exerciseId: incline.exerciseId, setIndex: 3, field: "weight" };
@@ -481,7 +484,7 @@ test("method records round-trip through the unchanged V2 session and never auto-
   assert.equal(session.save(state), true);
   const loaded = createAppStatePersistence({ getStorage: () => storage }).getSnapshot();
   assert.equal(loaded.mode, "ready"); assert.deepEqual(loaded.state, state);
-  const next = start(loaded.state, "next-start");
+  const next = start(advanceTo(loaded.state));
   const progress = next.progressByPlan["bulk-pro"];
   const before = JSON.stringify(next);
   assert.equal(findAttempt({ cycles: progress.cycles, currentCycleNumber: progress.currentCycleNumber,
@@ -507,9 +510,21 @@ function clusterWorkout(previous) {
   return ensure(state, cluster.dayId);
 }
 
+function finishTime(dayId) {
+  return `2026-11-16T11:0${dayId.slice(1)}:00Z`;
+}
+
+function advanceTo(state, dayId) {
+  const order = getPlan("bulk-pro").dayOrder;
+  const from = order.indexOf(cycle(state).currentDayId);
+  const until = dayId ? order.indexOf(dayId) : order.length;
+  return order.slice(from, until).reduce(finishDay, state);
+}
+
 function finishDay(state, dayId) {
-  return appReducer(ensure(state, dayId), { type: actions.FINISH_DAY, payload: {
-    planId: cluster.planId, dayId, finishedAt: `closed-${dayId}`,
+  const opened = ensure(state, dayId);
+  return appReducer(opened, { type: actions.FINISH_DAY, payload: {
+    planId: "bulk-pro", expectedCycle: cycle(opened), dayId, finishedAt: finishTime(dayId),
   } });
 }
 
@@ -629,7 +644,7 @@ function clusterHistory() {
   second = update(second, metric("0", burst, "restSeconds"), secondCluster);
   second = update(second, execution("partial", burst), secondCluster);
   second = finishDay(finishDay(second, "d5"), "d6");
-  const current = cycle(start(second, "current-start"));
+  const current = cycle(start(second));
   return { ...cluster, currentCycleNumber: 3, cycles: { 1: cycle(first), 2: cycle(second), 3: current } };
 }
 
@@ -638,12 +653,12 @@ test("Cluster history selects one detached confirmed attempt per set without fil
   const first = findAttempt(context);
   const second = findAttempt({ ...context, setIndex: 2 });
   assert.equal(first.cycleNumber, 1);
-  assert.equal(context.cycles[1].completedAt, "closed-d6");
+  assert.equal(context.cycles[1].completedAt, finishTime("d6"));
   assert.deepEqual(first.baseSet, { setIndex: 1, weight: "25", reps: "9", rir: "", isDone: true });
   assert.deepEqual(first.methodLog.phases[burst], { execution: "performed", reps: "5", restSeconds: "",
     assistance: { mode: "same", kg: "25" } });
   assert.equal(second.cycleNumber, 2);
-  assert.equal(context.cycles[2].completedAt, "closed-d6");
+  assert.equal(context.cycles[2].completedAt, finishTime("d6"));
   assert.deepEqual(second.baseSet, { setIndex: 2, weight: "", reps: "", rir: "", isDone: false });
   assert.deepEqual(second.methodLog.phases[burst], { execution: "partial", reps: "", restSeconds: "0",
     assistance: { mode: "entered", kg: "32.5" } });
@@ -731,7 +746,7 @@ test("Cluster evidence survives V2 reload alongside pilot and Core data without 
   const next = ensureCore(clusterWorkout(finishDay(finishDay(loaded.state, "d5"), "d6")));
   assert.deepEqual(Object.keys(cycle(next).methodBindings.exercises).sort(),
     [...pilots, cluster, ...dropsetAddresses, preacher, pushUp].map((p) => p.exerciseId).sort());
-  assert.deepEqual(cycle(start(next, "cut-start", "cut-pro"), "cut-pro").methodBindings.exercises, {});
+  assert.deepEqual(cycle(start(next, undefined, "cut-pro"), "cut-pro").methodBindings.exercises, {});
   assert.deepEqual(row(next, cluster), { setIndex: 1, weight: "25", reps: "9", rir: "2", isDone: false });
   assert.deepEqual(row(next, secondCluster), { setIndex: 2, weight: "", reps: "", rir: "", isDone: false });
   assert.deepEqual(firstCoreRow(next), { ...firstCoreRow(before), isDone: false });
@@ -820,7 +835,7 @@ test("all four Dropsets use the right row, round-trip V2 and reference only thei
   const restored = createAppStatePersistence({ getStorage: () => storage }).getSnapshot();
   assert.equal(restored.mode, "ready");
   assert.deepEqual(restored.state, state);
-  const next = start(freeze(restored.state), "cycle-two");
+  const next = start(freeze(restored.state));
   const { cycles, currentCycleNumber } = next.progressByPlan["bulk-pro"];
   assert.equal(cycles[1], cycle(restored.state));
   assert.deepEqual(cycles[2].dayLogs, {});
@@ -839,8 +854,8 @@ test("D3 revision 1 history crosses from five bindings to the current ten", () =
   cycle(prior).methodBindings = structuredClone({ version: 1, exercises: {
     ...beforeDropsetBindings.exercises, [dropset.exerciseId]: dropBinding,
   } });
-  const recorded = sendDrop(sendDrop(prior, metric("0", "drop-1")), finishDrop());
-  const next = start(freeze(recorded), "after-rollout");
+  const recorded = advanceTo(sendDrop(sendDrop(prior, metric("0", "drop-1")), finishDrop()));
+  const next = start(freeze(recorded));
   const { cycles, currentCycleNumber } = next.progressByPlan["bulk-pro"];
   assert.equal(Object.keys(cycles[1].methodBindings.exercises).length, 5);
   assert.equal(Object.keys(cycles[2].methodBindings.exercises).length, 10);
@@ -1153,7 +1168,7 @@ test("real cycle start has the exact Preacher and Push-up references and keeps C
   assert.equal(Object.keys(cycle(state).methodBindings.exercises).length, 10);
   assert.deepEqual(cycle(state).methodBindings.exercises[preacher.exerciseId], preacherBinding);
   assert.deepEqual(cycle(state).methodBindings.exercises[pushUp.exerciseId], pushUpBinding);
-  assert.deepEqual(cycle(start(state, "test-cut", "cut-pro"), "cut-pro").methodBindings.exercises, {});
+  assert.deepEqual(cycle(start(state, undefined, "cut-pro"), "cut-pro").methodBindings.exercises, {});
   cycle(state).currentDayId = "d6";
   delete cycle(state).methodBindings.exercises[preacher.exerciseId];
   const unbound = freeze(ensure(state, "d6"));
@@ -1339,10 +1354,9 @@ const baseAction = (field, value, address = pushUp) => ({
 });
 
 function pushUpWorkout() {
-  const state = start();
+  const state = advanceTo(start(), pushUp.dayId);
   const current = cycle(state);
   assert.deepEqual(current.methodBindings.exercises[pushUp.exerciseId], pushUpBinding);
-  current.currentDayId = pushUp.dayId;
   return ensure(state, pushUp.dayId);
 }
 
@@ -1405,7 +1419,7 @@ test("actual Push-up reducer preserves raw weight and workout evidence across le
   assert.equal(row(appReducer(zero, toggle), pushUp).weight, rawWeight);
   const finished = finishDay(zero, "d5");
   const edited = update(finished, metric("5", knee), pushUp);
-  assert.equal(cycle(edited).dayLogs.d5.finishedAt, "closed-d5");
+  assert.equal(cycle(edited).dayLogs.d5.finishedAt, finishTime("d5"));
   assert.equal(cycle(edited).currentDayId, "d6");
   assert.equal(row(edited, pushUp).weight, rawWeight);
   assert.equal(row(edited, pushUp).isDone, true);
@@ -1578,7 +1592,7 @@ test("Finish Day exempts only the real bound Push-up row and still warns about r
   assert.equal(getWarnings({ ...input(coreState), currentCycleNumber: 2 }).missingMainLoadCount, 2);
   assert.equal(getWarnings({ ...input(coreState), dayLog: structuredClone(day) }).missingMainLoadCount, 2);
   const closed = finishDay(coreState, "d5");
-  assert.equal(cycle(closed).dayLogs.d5.finishedAt, "closed-d5");
+  assert.equal(cycle(closed).dayLogs.d5.finishedAt, finishTime("d5"));
   assert.equal(cycle(closed).currentDayId, "d6");
 });
 

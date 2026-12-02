@@ -2,7 +2,9 @@ import { APP_ACTIONS } from "./appActions";
 import { appInitialState } from "./appInitialState";
 import { buildInitialDayLog } from "../utils/runtime/dayLogHelpers";
 import { buildInitialCoreBlockLog } from "../utils/runtime/coreLogHelpers";
-import { areAllTrainingDaysFinished } from "../utils/runtime/cycleStatusHelpers";
+import {
+  canFinishTrainingDay, getCurrentLifecycleCycle, getStartableCycleNumber, isNewLifecycleTimestamp,
+} from "../utils/runtime/cycleStatusHelpers";
 import { buildCycleMethodBindings, resolveCycleMethodBinding } from "../utils/runtime/advancedMethodContextHelpers.js";
 import { getApplicableSetIndexes, transitionMethodLog } from "../utils/runtime/advancedMethodHelpers.js";
 import { getApplicableMethodRow, getBoundPushUpBodyweightRow } from "../utils/runtime/advancedMethodHistoryHelpers.js";
@@ -12,7 +14,6 @@ import {
 import { getDayMode } from "../utils/runtime/dayModeHelpers.js";
 import { getPlanById } from "../data/plans/index.js";
 
-const TRAINING_DAY_ORDER = ["d1", "d2", "d3", "d4", "d5", "d6"];
 const methodChangeFields = {
   "set-choice": ["type", "choice"],
   "set-metric": ["type", "phaseId", "field", "value"],
@@ -36,37 +37,6 @@ function hasExactMethodFields(value, fields) {
       const descriptor = Object.getOwnPropertyDescriptor(value, field);
       return descriptor?.enumerable && "value" in descriptor;
     });
-}
-
-function isUsablePlanProgress(planProgress) {
-  if (
-    !isRuntimeRecord(planProgress) ||
-    !Number.isInteger(planProgress.currentCycleNumber) ||
-    !Number.isSafeInteger(planProgress.currentCycleNumber) ||
-    planProgress.currentCycleNumber < 1 ||
-    !isRuntimeRecord(planProgress.cycles)
-  ) {
-    return false;
-  }
-
-  const currentCycle =
-    planProgress.cycles[planProgress.currentCycleNumber];
-
-  return (
-    isRuntimeRecord(currentCycle) &&
-    currentCycle.cycleNumber === planProgress.currentCycleNumber &&
-    isRuntimeRecord(currentCycle.dayLogs)
-  );
-}
-
-function getNextTrainingDayId(dayId) {
-  const currentIndex = TRAINING_DAY_ORDER.indexOf(dayId);
-
-  if (currentIndex === -1) {
-    return null;
-  }
-
-  return TRAINING_DAY_ORDER[currentIndex + 1] ?? null;
 }
 
 /**
@@ -105,39 +75,31 @@ export function appReducer(state, action) {
     }
 
     case APP_ACTIONS.START_PLAN_CYCLE: {
-      const { planId, startedAt } = action.payload;
+      const { planId, expectedCycle, startedAt } = action.payload ?? {};
+      const plan = getPlanById(planId);
+      const progressByPlan = state.progressByPlan;
+      const nextCycleNumber = getStartableCycleNumber(plan, progressByPlan, expectedCycle);
+      if (nextCycleNumber === null || !isNewLifecycleTimestamp(startedAt)) return state;
+
       const snapshot = buildCycleMethodBindings({ planId });
       if (snapshot.status !== "ready") return state;
-      const progressByPlan = isRuntimeRecord(state.progressByPlan)
-        ? state.progressByPlan
-        : {};
       const existingPlanProgress = progressByPlan[planId];
-      const hasUsableExistingProgress =
-        isUsablePlanProgress(existingPlanProgress);
-      const nextCycleNumber = hasUsableExistingProgress
-        ? existingPlanProgress.currentCycleNumber + 1
-        : 1;
-      const existingCycles = hasUsableExistingProgress
-        ? existingPlanProgress.cycles
-        : {};
 
-      // Starting a cycle creates only the cycle shell. Malformed hydrated plan
-      // progress is treated as absent so cycle numbering can never become NaN.
-      // Day, exercise, and core logs are created later when the user opens the
-      // active workflow for that cycle.
+      // Starting creates only the cycle shell. Day logs are created lazily.
       return {
         ...state,
         selectedPlanId: planId,
         progressByPlan: {
           ...progressByPlan,
           [planId]: {
+            ...existingPlanProgress,
             currentCycleNumber: nextCycleNumber,
             cycles: {
-              ...existingCycles,
+              ...existingPlanProgress?.cycles,
               [nextCycleNumber]: {
                 planId,
                 cycleNumber: nextCycleNumber,
-                currentDayId: "d1",
+                currentDayId: plan.dayOrder[0],
                 dayLogs: {},
                 startedAt,
                 completedAt: null,
@@ -859,48 +821,17 @@ export function appReducer(state, action) {
     // ---------------------------------------------------------------------------
 
     case APP_ACTIONS.FINISH_DAY: {
-      const { planId, dayId, finishedAt } = action.payload;
+      const { planId, expectedCycle, dayId, finishedAt } = action.payload ?? {};
+      const plan = getPlanById(planId);
+      const planProgress = state.progressByPlan?.[planId];
+      const cycle = getCurrentLifecycleCycle(plan, planProgress);
+      if (!cycle || cycle !== expectedCycle || !canFinishTrainingDay(plan, cycle, dayId) ||
+          !isNewLifecycleTimestamp(finishedAt)) return state;
 
-      const planProgress = state.progressByPlan[planId];
+      const nextDayId = plan.dayOrder[plan.dayOrder.indexOf(dayId) + 1];
 
-      // A day can only be finished after a plan cycle exists.
-      if (!planProgress) {
-        return state;
-      }
-
-      const currentCycleNumber = planProgress.currentCycleNumber;
-      const currentCycle = planProgress.cycles[currentCycleNumber];
-
-      if (!currentCycle) {
-        return state;
-      }
-
-      const dayLog = currentCycle.dayLogs[dayId];
-
-      if (!dayLog) {
-        return state;
-      }
-
-      const nextDayId = getNextTrainingDayId(dayId);
-
-      const nextDayLogs = {
-        ...currentCycle.dayLogs,
-        [dayId]: {
-          ...dayLog,
-          finishedAt,
-        },
-      };
-
-      const isCycleComplete = areAllTrainingDaysFinished(
-        nextDayLogs,
-        TRAINING_DAY_ORDER,
-      );
-
-      // Finishing a day records close intent only; completion remains derived
-      // from set rows.
-      //
-      // Partial days remain valid. The cycle is complete only when all required
-      // training days have finishedAt.
+      // Closing records intent without altering execution. The guard requires
+      // every prior day to be closed, so closing the last day ends the cycle.
       return {
         ...state,
         progressByPlan: {
@@ -909,13 +840,14 @@ export function appReducer(state, action) {
             ...planProgress,
             cycles: {
               ...planProgress.cycles,
-              [currentCycleNumber]: {
-                ...currentCycle,
-                currentDayId: nextDayId ?? currentCycle.currentDayId,
-                completedAt: isCycleComplete
-                  ? finishedAt
-                  : currentCycle.completedAt,
-                dayLogs: nextDayLogs,
+              [cycle.cycleNumber]: {
+                ...cycle,
+                currentDayId: nextDayId ?? dayId,
+                completedAt: nextDayId ? null : finishedAt,
+                dayLogs: {
+                  ...cycle.dayLogs,
+                  [dayId]: { ...cycle.dayLogs[dayId], finishedAt },
+                },
               },
             },
           },

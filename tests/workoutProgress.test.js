@@ -64,8 +64,12 @@ before(async () => {
 
 function workout(planId, dayId = "d1") {
   let state = structuredClone(appInitialState);
+  const cycle = () => {
+    const progress = state.progressByPlan[planId];
+    return progress?.cycles[progress.currentCycleNumber] ?? null;
+  };
   const send = (type, payload = {}) => {
-    state = appReducer(state, { type, payload: { planId, dayId, ...payload } });
+    state = appReducer(state, { type, payload: { planId, dayId, expectedCycle: cycle(), ...payload } });
   };
   const ensureDay = (id) => {
     const dayDetails = getDayDetails(planId, id);
@@ -81,9 +85,12 @@ function workout(planId, dayId = "d1") {
     ensureDay("d2");
   }
   const details = getDayDetails(planId, dayId);
-  const cycle = () => {
-    const progress = state.progressByPlan[planId];
-    return progress.cycles[progress.currentCycleNumber];
+  const closeCycle = () => {
+    for (const day of getDayDetailsByPlanId(planId)) {
+      if (cycle().dayLogs[day.id]?.finishedAt) continue;
+      ensureDay(day.id);
+      send(actions.FINISH_DAY, { dayId: day.id, finishedAt: "2026-10-31T11:00:00Z" });
+    }
   };
   const day = () => cycle().dayLogs[dayId];
   const progress = () => getWorkoutProgress(day(), details.exerciseIds);
@@ -115,7 +122,7 @@ function workout(planId, dayId = "d1") {
     missingValueWarningSummary: getMissingValueWarningSummary({ dayLog: day(), coreExercises }),
   }));
   return { send, ensureDay, cycle, day, details, progress, exerciseId, toggle,
-    closeDay, ensureCore, coreExercises, renderDay, renderExercise, renderCore,
+    closeDay, closeCycle, ensureCore, coreExercises, renderDay, renderExercise, renderCore,
     renderCycle, renderFinish, state: () => state };
 }
 
@@ -232,6 +239,139 @@ for (const planId of ["bulk-pro", "cut-pro"]) {
     assert.match(w.renderCycle(), /Closed · No sets performed/);
   });
 
+  test(`${planId}: Finish Day rejects stale and out-of-order intents without rewriting the first close`, () => {
+    const w = workout(planId);
+    const finishedAt = "2026-10-31T11:00:00Z";
+    const replayTime = "2026-10-31T12:00:00Z";
+    w.ensureDay("d2");
+    const before = w.state();
+    for (const payload of [
+      { dayId: "d2", finishedAt },
+      { dayId: "unknown", finishedAt },
+      { dayId: "d1", finishedAt, expectedCycle: structuredClone(w.cycle()) },
+      { dayId: "d1", finishedAt, expectedCycle: undefined },
+      ...[null, "", "1", "2026-02-30T11:00:00Z"].map((value) => ({ dayId: "d1", finishedAt: value })),
+    ]) {
+      w.send(actions.FINISH_DAY, payload);
+      assert.equal(w.state(), before);
+    }
+
+    w.closeDay();
+    const afterD1 = w.state();
+    w.send(actions.FINISH_DAY, { expectedCycle: before.progressByPlan[planId].cycles[1], finishedAt: replayTime });
+    assert.equal(w.state(), afterD1);
+    w.send(actions.FINISH_DAY, { dayId: "d2", finishedAt });
+    const afterD2 = w.state();
+    w.send(actions.FINISH_DAY, { finishedAt: replayTime });
+    assert.equal(w.state(), afterD2);
+    assert.equal(w.cycle().currentDayId, "d3");
+    assert.equal(w.day().finishedAt, finishedAt);
+
+    w.closeCycle();
+    const completed = w.state();
+    w.send(actions.FINISH_DAY, { dayId: "d6", finishedAt: replayTime });
+    assert.equal(w.state(), completed);
+    assert.equal(w.cycle().dayLogs.d6.finishedAt, finishedAt);
+    assert.equal(w.cycle().completedAt, finishedAt);
+  });
+
+  test(`${planId}: Start Cycle preserves history and refuses occupied or inconsistent progress`, () => {
+    const w = workout(planId);
+    const startedAt = "2026-11-01T10:00:00Z";
+    const before = w.state();
+    w.send(actions.START_PLAN_CYCLE, { expectedCycle: null, startedAt });
+    w.send(actions.START_PLAN_CYCLE, { startedAt });
+    assert.equal(w.state(), before);
+
+    w.toggle();
+    w.closeCycle();
+    const predecessor = w.cycle();
+    const planProgress = w.state().progressByPlan[planId];
+    planProgress.extensionMetadata = { note: "fixture" };
+    predecessor.extraCycleField = { detail: "fixture" };
+    const completed = JSON.stringify(predecessor);
+    for (const prepare of [
+      (cycle, progress) => { progress.cycles[2] = { ...cycle, cycleNumber: 2 }; },
+      (cycle, progress) => { progress.cycles[2] = null; },
+      (cycle) => { cycle.dayLogs.d3.finishedAt = null; },
+      (cycle) => { cycle.currentDayId = "d5"; },
+      (cycle) => { cycle.completedAt = null; },
+      (cycle, progress) => {
+        const last = Number.MAX_SAFE_INTEGER;
+        cycle.cycleNumber = last;
+        progress.currentCycleNumber = last;
+        progress.cycles = { [last]: cycle };
+      },
+    ]) {
+      const state = structuredClone(w.state());
+      const progress = state.progressByPlan[planId];
+      const expectedCycle = progress.cycles[1];
+      prepare(expectedCycle, progress);
+      const serialized = JSON.stringify(state);
+      assert.equal(appReducer(state, {
+        type: actions.START_PLAN_CYCLE, payload: { planId, expectedCycle, startedAt },
+      }), state);
+      assert.equal(JSON.stringify(state), serialized);
+    }
+
+    w.send(actions.START_PLAN_CYCLE, { startedAt });
+    const advanced = w.state();
+    const progress = advanced.progressByPlan[planId];
+    assert.equal(progress.cycles[1], predecessor);
+    assert.equal(JSON.stringify(predecessor), completed);
+    assert.equal(progress.extensionMetadata, planProgress.extensionMetadata);
+    assert.equal(w.cycle().cycleNumber, 2);
+    assert.deepEqual(w.cycle().dayLogs, {});
+    assert.equal(Object.keys(w.cycle().methodBindings.exercises).length, planId === "bulk-pro" ? 10 : 0);
+    w.send(actions.START_PLAN_CYCLE, { expectedCycle: predecessor, startedAt });
+    assert.equal(w.state(), advanced);
+  });
+
+  test(`${planId}: Finish Day retains legacy closure markers and rejects replaced or unusable context`, () => {
+    const w = workout(planId);
+    w.cycle().startedAt = null;
+    delete w.cycle().methodBindings;
+    const stale = w.cycle();
+    const original = w.state();
+    const invalidFinish = (state, expectedCycle, dayId = "d1") => appReducer(state, {
+      type: actions.FINISH_DAY, payload: { planId, expectedCycle, dayId, finishedAt: "2026-10-31T11:00:00Z" },
+    });
+    const replacement = structuredClone(original);
+    assert.equal(invalidFinish(replacement, stale), replacement);
+    for (const prepare of [
+      (cycle) => { cycle.dayLogs.d1.mainExerciseLogs = {}; },
+      (cycle) => { cycle.currentDayId = "unknown"; },
+      (cycle) => { cycle.dayLogs.d1.dayId = "d2"; },
+    ]) {
+      const state = structuredClone(original);
+      const cycle = state.progressByPlan[planId].cycles[1];
+      prepare(cycle);
+      assert.equal(invalidFinish(state, cycle), state);
+    }
+    w.closeDay();
+    w.day().finishedAt = "legacy-closure-marker";
+    w.ensureDay("d4");
+    w.cycle().dayLogs.d4.finishedAt = "out-of-order-closure";
+    w.ensureDay("d2");
+    const anomaly = w.state();
+    assert.equal(invalidFinish(anomaly, w.cycle(), "d2"), anomaly);
+    assert.equal(invalidFinish(anomaly, w.cycle(), "d4"), anomaly);
+    assert.equal(w.day().finishedAt, "legacy-closure-marker");
+    // Exercise a legitimate legacy snapshot independently of the anomalous one.
+    const legacy = workout(planId, "d2");
+    legacy.cycle().startedAt = null;
+    delete legacy.cycle().methodBindings;
+    legacy.cycle().dayLogs.d1.finishedAt = "legacy-closure-marker";
+    legacy.closeCycle();
+    const predecessor = legacy.cycle();
+    legacy.send(actions.START_PLAN_CYCLE, { startedAt: "2026-11-01T10:00:00Z" });
+    assert.equal(legacy.cycle().cycleNumber, 2);
+    assert.equal(legacy.state().progressByPlan[planId].cycles[1], predecessor);
+    assert.equal(predecessor.dayLogs.d1.finishedAt, "legacy-closure-marker");
+    assert.equal(predecessor.startedAt, null);
+    assert.equal(Object.hasOwn(predecessor, "methodBindings"), false);
+  });
+
   test(`${planId}: finished-day main and Core logs remain editable`, () => {
     const w = workout(planId, "d2");
     w.ensureCore();
@@ -283,14 +423,14 @@ for (const planId of ["bulk-pro", "cut-pro"]) {
     w.send(actions.TOGGLE_CORE_SET_DONE, { coreExerciseId: w.coreExercises[0].id, setIndex: 1 });
     for (const day of getDayDetailsByPlanId(planId).slice(1)) {
       w.ensureDay(day.id);
-      w.send(actions.FINISH_DAY, { dayId: day.id, finishedAt: "finished" });
+      w.send(actions.FINISH_DAY, { dayId: day.id, finishedAt: "2026-10-31T11:00:00Z" });
     }
-    assert.equal(w.cycle().completedAt, "finished");
-    w.send(actions.START_PLAN_CYCLE, { startedAt: "next-cycle" });
+    assert.equal(w.cycle().completedAt, "2026-10-31T11:00:00Z");
+    w.send(actions.START_PLAN_CYCLE, { startedAt: "2026-11-01T10:00:00Z" });
     assert.equal(w.cycle().currentDayId, "d1");
     assert.deepEqual(w.cycle().dayLogs, {});
     w.ensureDay("d1");
-    w.send(actions.FINISH_DAY, { dayId: "d1", finishedAt: "finished" });
+    w.send(actions.FINISH_DAY, { dayId: "d1", finishedAt: "2026-10-31T11:00:00Z" });
     w.ensureDay("d2");
     w.ensureCore();
     assert.equal(w.day().mainExerciseLogs[w.exerciseId].sets[0].weight, "55");
@@ -330,10 +470,11 @@ test("method editors require exact bindings and intact existing runtime context"
   }
   reset();
   w.closeDay();
-  const closed = cycle.dayLogs.d1.finishedAt;
+  const closed = w.day().finishedAt;
+  assert.equal(closed, "2026-10-31T11:00:00Z");
   assert.match(html(), /type="radio"/);
   assert.match(html(), /Return to day/);
-  assert.equal(cycle.dayLogs.d1.finishedAt, closed);
+  assert.equal(w.day().finishedAt, closed);
 });
 
 test("precreated future finished logs cannot expose any Exercise editing controls", () => {
@@ -352,7 +493,8 @@ test("history never grants editing or changes current main/Core progress in an u
   w.cycle().dayLogs.d1.mainExerciseLogs['incline-db-press'].sets[2].methodLog = {
     choice:"record", phases:{'extra-reps':{execution:"performed",reps:"3"}},
   };
-  w.send(actions.START_PLAN_CYCLE, {startedAt:"current-history-cycle"}); w.ensureDay("d1");
+  w.closeCycle();
+  w.send(actions.START_PLAN_CYCLE, {startedAt:"2026-11-01T10:00:00Z"}); w.ensureDay("d1");
   const current = w.cycle();
   const progress = w.progress();
   assert.match(w.renderExercise("d1", "incline-db-press"), /data-method-history/);
@@ -377,10 +519,12 @@ test("ordinary references still combine Cycle 2 KG with Cycle 1 reps/RIR field b
     const w=workout(planId);const id=w.exerciseId;
     const first=w.day().mainExerciseLogs[id].sets[0];
     Object.assign(first,{weight:'20',reps:'10',rir:'2',isDone:true});
-    w.send(actions.START_PLAN_CYCLE,{startedAt:'second'});w.ensureDay('d1');
+    w.closeCycle();
+    w.send(actions.START_PLAN_CYCLE,{startedAt:'2026-11-01T10:00:00Z'});w.ensureDay('d1');
     Object.assign(w.day().mainExerciseLogs[id].sets[0],{weight:'25',reps:'',rir:'',isDone:true});
+    w.closeCycle();
     const prior=JSON.stringify(w.state().progressByPlan[planId].cycles);
-    w.send(actions.START_PLAN_CYCLE,{startedAt:'third'});w.ensureDay('d1');
+    w.send(actions.START_PLAN_CYCLE,{startedAt:'2026-11-02T10:00:00Z'});w.ensureDay('d1');
     const row=w.day().mainExerciseLogs[id].sets[0];
     assert.deepEqual(row,{setIndex:1,weight:'25',reps:'10',rir:'2',isDone:false});
     assert.equal(w.progress().performedMainSetCount,0);

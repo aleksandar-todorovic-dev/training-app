@@ -4,6 +4,8 @@
  * Runtime note:
  * Keep action names centralized so reducer cases, dispatch calls, and future
  * tests/documentation use the same source of truth.
+ * Lifecycle actions carry the expected in-memory cycle record. A first start
+ * explicitly carries null because the plan must have no previous progress.
  */
 export const APP_ACTIONS = {
   SELECT_PLAN: "SELECT_PLAN",
