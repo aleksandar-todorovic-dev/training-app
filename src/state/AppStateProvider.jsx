@@ -6,16 +6,25 @@ import { AppStateContext } from "./AppStateContext";
 import { createAppStatePersistence } from "../storage/appStateStorage";
 
 const RESTORE = Symbol("restore-verified-state");
-function reducer(state, action) {
-  return action.type === RESTORE ? action.state : appReducer(state, action);
+let lastWorkoutSession = 0;
+const nextWorkoutSession = () => ++lastWorkoutSession;
+
+function reducer(runtime, action) {
+  if (action.type === RESTORE) {
+    return { state: action.state, workoutSession: action.workoutSession };
+  }
+  const state = appReducer(runtime.state, action, runtime.workoutSession);
+  return state === runtime.state ? runtime : { ...runtime, state };
 }
 
 /** React owns workout state; the web session owns IO, tokens and protection. */
 export function AppStateProvider({ children }) {
   const [session] = useState(() => createAppStatePersistence());
   const persistence = useSyncExternalStore(session.subscribe, session.getSnapshot, session.getSnapshot);
-  const [state, rawDispatch] = useReducer(reducer, session, (value) =>
-    value.getSnapshot().mode === "ready" ? value.getSnapshot().state : appInitialState);
+  const [{ state, workoutSession }, rawDispatch] = useReducer(reducer, session, (value) => ({
+    state: value.getSnapshot().mode === "ready" ? value.getSnapshot().state : appInitialState,
+    workoutSession: nextWorkoutSession(),
+  }));
   const previousState = useRef(state);
   const restoringState = useRef(null);
   const runtimeChange = useRef(false);
@@ -24,7 +33,7 @@ export function AppStateProvider({ children }) {
     if (result.mode !== "ready") return;
     runtimeChange.current = false;
     restoringState.current = isReset ? appInitialState : result.state;
-    rawDispatch(isReset ? { type: APP_ACTIONS.RESET_APP_STATE } : { type: RESTORE, state: result.state });
+    rawDispatch({ type: RESTORE, state: restoringState.current, workoutSession: nextWorkoutSession() });
   }
 
   useEffect(() => {
@@ -33,7 +42,7 @@ export function AppStateProvider({ children }) {
     const result = session.startMigration();
     if (result.mode === "ready" && result.state !== previousState.current) {
       restoringState.current = result.state;
-      rawDispatch({ type: RESTORE, state: result.state });
+      rawDispatch({ type: RESTORE, state: result.state, workoutSession: nextWorkoutSession() });
     }
     return () => window.removeEventListener("storage", onStorage);
   }, [session]);
@@ -68,6 +77,7 @@ export function AppStateProvider({ children }) {
   return (
     <AppStateContext.Provider value={{
       state,
+      workoutSession,
       dispatch,
       persistence,
       isPersistenceAvailable: persistence.mode === "ready" && persistence.saveStatus === "saved",

@@ -68,7 +68,7 @@ export function transitionMethodLog(definition, record, change) {
       !hasExactFields(change, changeFields[change.type]))) return record;
   if (change.type === "set-choice") {
     if (!["record", "skip"].includes(change.choice)) return record;
-    if (strictChanges && record?.choice === change.choice) return record;
+    if (record?.choice === change.choice) return record;
     return { ...record, choice: change.choice, phases: { ...record?.phases } };
   }
   if (record?.choice === "skip") return record;
@@ -87,15 +87,17 @@ export function transitionMethodLog(definition, record, change) {
   const previousPhase = record?.phases[change.phaseId];
   if (change.type === "set-metric") {
     if (!isValidMethodPhaseMetricValue(definition, phaseDefinition, change.field, change.value)) return record;
-    if (strictChanges && (previousPhase?.[change.field] ?? "") === change.value) return record;
+    if ((previousPhase?.[change.field] ?? "") === change.value) return record;
   } else if (change.type === "set-execution") {
     if (!["unconfirmed", "partial", "performed"].includes(change.execution)) return record;
-    if (strictChanges && (previousPhase?.execution ?? "unconfirmed") === change.execution) return record;
+    if ((previousPhase?.execution ?? "unconfirmed") === change.execution) return record;
   } else if (!finishing && !isValidMethodAssistanceChange(definition, phaseDefinition, change)) {
     return record;
   }
 
   if (change.type === "clear-assistance" && !previousPhase?.assistance) return record;
+  if (change.type === "set-assistance" && previousPhase?.assistance?.mode === change.mode &&
+      previousPhase.assistance.kg === change.kg) return record;
   const updatedPhase = previousPhase ? { ...previousPhase } : {
     execution: "unconfirmed",
     ...Object.fromEntries(phaseDefinition.metrics.map((metric) => [metric, ""])),

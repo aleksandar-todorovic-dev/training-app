@@ -364,7 +364,7 @@ export default function ExerciseWorkflowCard({
                     reps={set.reps}
                     rir={set.rir}
                     isDone={set.isDone}
-                    onToggleDone={() => onToggleSetDone?.(set.setNumber)}
+                    onToggleDone={() => onToggleSetDone?.(set.setNumber, !set.isDone)}
                     onSetFieldChange={(field, value) =>
                       onUpdateSetField?.(set.setNumber, field, value)
                     }

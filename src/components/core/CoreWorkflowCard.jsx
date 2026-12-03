@@ -220,7 +220,7 @@ function CoreExerciseSection({
                 isDone={row.isDone}
                 showDoneControl={showDoneControls}
                 onToggleDone={() =>
-                  onToggleCoreSetDone?.(exercise.id, row.setNumber)
+                  onToggleCoreSetDone?.(exercise.id, row.setNumber, !row.isDone)
                 }
                 onSetFieldChange={(field, value) =>
                   onUpdateCoreSetField?.(
@@ -278,6 +278,8 @@ export default function CoreWorkflowCard({
   isReadOnly = false,
   dayMode = "inactive",
   coreBlockLog,
+  canEditExercise,
+  canCloseBlock = true,
   onToggleCoreSetDone,
   onUpdateCoreSetField,
   onCloseCoreBlock,
@@ -295,7 +297,6 @@ export default function CoreWorkflowCard({
     Boolean(coreBlock.note) ||
     coreBlock.details?.notes?.length > 0;
 
-  const showDoneControls = !isReadOnly;
   const isSavedLog = dayMode === "finished";
   const isClosedLog = Boolean(coreBlockLog?.closedAt);
   const finishButtonLabel =
@@ -389,15 +390,16 @@ export default function CoreWorkflowCard({
             const coreExerciseLog =
               coreBlockLog?.coreExerciseLogs?.[exercise.id] ?? null;
             const staticRows = buildStaticRows(exercise);
-            const rows =
-              coreExerciseLog?.sets.map((set, index) => ({
+            const exerciseReadOnly = isReadOnly || (canEditExercise && !canEditExercise(exercise.id));
+            const rows = Array.isArray(coreExerciseLog?.sets)
+              ? coreExerciseLog.sets.filter(Boolean).map((set, index) => ({
                 setNumber: set.setIndex,
                 target: staticRows[index]?.target ?? "—",
                 load: set.load,
                 logged: exercise.logType === "time" ? set.time : set.reps,
                 effort: set.rir,
                 isDone: set.isDone,
-              })) ?? staticRows;
+              })) : staticRows;
 
             return (
               <CoreExerciseSection
@@ -406,8 +408,8 @@ export default function CoreWorkflowCard({
                 exerciseNumber={exerciseIndex + 1}
                 rows={rows}
                 coreExerciseLog={coreExerciseLog}
-                isReadOnly={isReadOnly}
-                showDoneControls={showDoneControls}
+                isReadOnly={exerciseReadOnly}
+                showDoneControls={!exerciseReadOnly}
                 valueLabel={getCoreValueLabel(exercise)}
                 tracksLoad={Boolean(exercise.tracksLoad)}
                 onToggleCoreSetDone={onToggleCoreSetDone}
@@ -417,7 +419,7 @@ export default function CoreWorkflowCard({
           })}
         </div>
 
-        {!isReadOnly ? (
+        {!isReadOnly && canCloseBlock ? (
           <div className="mt-5 border-t border-[#2A3138] pt-4">
             <div className="mb-3 flex items-center justify-between gap-3 text-xs">
               <span className="text-[#77818B]">{t("Done marks what was actually performed.")}</span>

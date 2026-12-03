@@ -1,5 +1,5 @@
 import { useTranslation } from "../i18n/useTranslation";
-import { useEffect, useMemo } from "react";
+import { useEffect } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 
 import { APP_ACTIONS } from "../state/appActions";
@@ -9,10 +9,14 @@ import BackControl from "../components/common/BackControl";
 import GuardState from "../components/common/GuardState";
 import { getPlanById } from "../data/plans";
 import { getDayDetails } from "../data/dayDetails";
-import { getCoreBlockById, getCoreExercisesByIds } from "../data/core";
+import { getCoreExercisesByIds } from "../data/core";
 import CoreWorkflowCard from "../components/core/CoreWorkflowCard";
 import { sanitizeCoreSetInputValue } from "../utils/runtime/coreInputHelpers";
-import { getDayMode } from "../utils/runtime/dayModeHelpers";
+import { getCurrentLifecycleCycle } from "../utils/runtime/cycleStatusHelpers";
+import {
+  canCloseCoreBlock, canWorkOnDay, getAssignedCoreBlock, getCoreExerciseTarget,
+  getOwnedCoreLog, getWorkoutAddress, getWorkoutDay,
+} from "../utils/runtime/workoutContext";
 import { getCoreBlockStatus } from "../utils/runtime/coreStatusHelpers";
 
 function getCorePageState({ dayMode, coreBlockLog }) {
@@ -85,142 +89,78 @@ export default function CorePage() {
   const { t } = useTranslation();
   const { planId, dayId, coreId } = useParams();
   const navigate = useNavigate();
-  const { state, dispatch } = useAppState();
+  const { state, dispatch, isWorkoutBlocked, workoutSession } = useAppState();
 
   const plan = getPlanById(planId);
   const dayDetails = getDayDetails(planId, dayId);
-  const coreBlock = getCoreBlockById(coreId);
-  const isCoreBlockForDay = Boolean(dayDetails?.coreBlockId === coreId);
+  const coreBlock = getAssignedCoreBlock(dayDetails, coreId);
 
-  const coreExercises = useMemo(
-    () => getCoreExercisesByIds(coreBlock?.exerciseIds ?? []),
-    [coreBlock],
-  );
+  const coreExercises = getCoreExercisesByIds(coreBlock?.exerciseIds);
 
   const planProgress = state.progressByPlan[planId];
   const currentCycleNumber = planProgress?.currentCycleNumber;
-  const currentCycle = currentCycleNumber
-    ? planProgress?.cycles?.[currentCycleNumber]
-    : null;
+  const currentCycle = getCurrentLifecycleCycle(plan, planProgress);
+  const { dayLog, dayMode } = getWorkoutDay(plan, currentCycle, dayId);
+  const coreBlockLog = getOwnedCoreLog(dayLog, coreBlock);
+  const canWork = !isWorkoutBlocked && canWorkOnDay(dayMode) && Boolean(coreBlock);
+  const isReadOnly = !canWork || !coreBlockLog;
+  const canCloseBlock = canCloseCoreBlock(coreBlock, coreBlockLog);
+  const needsDayEntryFirst = dayMode === "active" && Boolean(coreBlock) && !dayLog;
 
-  const dayLog = dayDetails ? currentCycle?.dayLogs?.[dayDetails.id] : null;
-  const coreBlockLog = dayLog?.coreBlockLog ?? null;
-
-  const currentDayId = currentCycle?.currentDayId ?? null;
-  const dayOrder = plan?.dayOrder ?? [];
-
-  const dayMode = dayDetails
-    ? getDayMode({
-        dayId: dayDetails.id,
-        currentDayId,
-        dayLog,
-        dayOrder,
-      })
-    : "inactive";
-
-  const isUpcomingPreview = dayMode === "upcoming";
-  const isActiveCoreRoute = dayMode === "active" && isCoreBlockForDay;
-  const needsDayEntryFirst = isActiveCoreRoute && !dayLog;
-
-  // Lazily create the core block log only when the core workflow is available
-  // for logging/review. Upcoming preview routes stay static/read-only and must
-  // not create progress. Active deep links without a day log are guarded below.
   useEffect(() => {
-    if (
-      !plan ||
-      !dayDetails ||
-      !coreBlock ||
-      !isCoreBlockForDay ||
-      isUpcomingPreview ||
-      !dayLog ||
-      coreBlockLog
-    ) {
-      return;
-    }
-
+    if (!canWork || dayLog?.coreBlockLog !== null) return;
     dispatch({
       type: APP_ACTIONS.ENSURE_CORE_BLOCK_LOG,
-      payload: {
-        planId,
-        dayId,
-        coreBlock,
-        coreExercises,
-      },
+      payload: { planId, dayId, coreBlockId: coreId, ...getWorkoutAddress(currentCycle, workoutSession) },
     });
-  }, [
-    dispatch,
-    plan,
-    planId,
-    dayId,
-    dayDetails,
-    coreBlock,
-    coreExercises,
-    isCoreBlockForDay,
-    isUpcomingPreview,
-    dayLog,
-    coreBlockLog,
-  ]);
+  }, [dispatch, planId, dayId, coreId, canWork, dayLog, currentCycle, workoutSession]);
 
-  function handleToggleCoreSetDone(coreExerciseId, setNumber) {
-    if (isUpcomingPreview) {
-      return;
-    }
+  function canEditExercise(coreExerciseId) {
+    return !isReadOnly && Boolean(getCoreExerciseTarget(coreBlock, coreBlockLog, coreExerciseId));
+  }
 
+  function handleToggleCoreSetDone(coreExerciseId, setNumber, isDone) {
+    if (!canEditExercise(coreExerciseId)) return;
     dispatch({
-      type: APP_ACTIONS.TOGGLE_CORE_SET_DONE,
+      type: APP_ACTIONS.SET_CORE_SET_DONE,
       payload: {
-        planId,
-        dayId,
-        coreExerciseId,
-        setIndex: setNumber,
+        planId, dayId, coreBlockId: coreId, coreExerciseId,
+        ...getWorkoutAddress(currentCycle, workoutSession),
+        setIndex: setNumber, isDone,
       },
     });
   }
 
   function handleUpdateCoreSetField(coreExerciseId, setNumber, field, value) {
-    if (isUpcomingPreview) {
-      return;
-    }
-
+    if (!canEditExercise(coreExerciseId)) return;
     const sanitizedValue = sanitizeCoreSetInputValue(field, value);
-
-    if (sanitizedValue === null) {
-      return;
-    }
-
+    if (sanitizedValue === null) return;
     dispatch({
       type: APP_ACTIONS.UPDATE_CORE_SET_FIELD,
       payload: {
-        planId,
-        dayId,
-        coreExerciseId,
-        setIndex: setNumber,
-        field,
-        value: sanitizedValue,
+        planId, dayId, coreBlockId: coreId, coreExerciseId,
+        ...getWorkoutAddress(currentCycle, workoutSession),
+        setIndex: setNumber, field, value: sanitizedValue,
       },
     });
   }
 
   function handleCloseCoreBlock() {
-    if (isUpcomingPreview) {
-      return;
-    }
-
-    if (dayMode !== "finished" && !coreBlockLog?.closedAt) {
+    if (isReadOnly || !canCloseBlock) return;
+    if (dayMode === "active" && !coreBlockLog.closedAt) {
       dispatch({
         type: APP_ACTIONS.MARK_CORE_BLOCK_CLOSED,
         payload: {
-          planId,
-          dayId,
+          planId, dayId, coreBlockId: coreId,
+          ...getWorkoutAddress(currentCycle, workoutSession),
           closedAt: new Date().toISOString(),
         },
       });
     }
-
     navigate(`/plan/${planId}/day/${dayId}`);
   }
 
-  if (!plan || !dayDetails || !coreBlock || !isCoreBlockForDay) {
+  if (!plan || !dayDetails || !coreBlock) {
     const fallbackTo = plan ? `/plan/${planId}/cycle` : "/";
     const fallbackLabel = plan ? "Return to cycle" : "Back to home";
     const context = plan
@@ -306,7 +246,7 @@ export default function CorePage() {
           </div>
         </header>
 
-        {isUpcomingPreview ? (
+        {!canWork ? (
           <section className="border-y border-[#2A3138] py-4">
             <p className="text-[0.68rem] font-semibold uppercase tracking-[0.14em] text-[#A7A2D8]">{t("Read-only preview")}</p>
             <p className="mt-2 text-sm leading-6 text-[#AAB2BA]">{t("Review the block structure now. Logging and Done controls unlock when this day becomes current.")}</p>
@@ -318,7 +258,10 @@ export default function CorePage() {
           exercises={coreExercises}
           coreBlockLog={coreBlockLog}
           dayMode={dayMode}
-          isReadOnly={isUpcomingPreview}
+          isReadOnly={isReadOnly}
+          canEditExercise={canEditExercise}
+          canCloseBlock={canCloseBlock}
+          key={JSON.stringify([workoutSession, planId, currentCycleNumber, dayId, coreId])}
           onToggleCoreSetDone={handleToggleCoreSetDone}
           onUpdateCoreSetField={handleUpdateCoreSetField}
           onCloseCoreBlock={handleCloseCoreBlock}

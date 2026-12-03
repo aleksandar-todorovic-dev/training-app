@@ -12,7 +12,8 @@ import { getExerciseById } from "../data/exercises";
 import ExerciseWorkflowCard from "../components/exercise/ExerciseWorkflowCard";
 import { sanitizeSetInputValue } from "../utils/runtime/setInputHelpers";
 import { hasCarryOverValuesForExercise } from "../utils/runtime/carryOverHelpers";
-import { getDayMode } from "../utils/runtime/dayModeHelpers";
+import { getCurrentLifecycleCycle } from "../utils/runtime/cycleStatusHelpers";
+import { canWorkOnDay, getMainExerciseTarget, getWorkoutAddress, getWorkoutDay } from "../utils/runtime/workoutContext";
 import { getExerciseStatus } from "../utils/runtime/exerciseStatusHelpers";
 import { resolveCycleMethodBinding } from "../utils/runtime/advancedMethodContextHelpers.js";
 import { deriveMethodState, getApplicableSetIndexes } from "../utils/runtime/advancedMethodHelpers.js";
@@ -98,7 +99,7 @@ export default function ExercisePage() {
   const { t } = useTranslation();
   const { planId, dayId, exerciseId } = useParams();
   const navigate = useNavigate();
-  const { state, dispatch, isWorkoutBlocked } = useAppState();
+  const { state, dispatch, isWorkoutBlocked, workoutSession } = useAppState();
 
   const plan = getPlanById(planId);
   const dayDetails = getDayDetails(planId, dayId);
@@ -110,65 +111,42 @@ export default function ExercisePage() {
   // Read the current runtime cycle/day/exercise state for this route.
   const planProgress = state.progressByPlan[planId];
   const currentCycleNumber = planProgress?.currentCycleNumber;
-  const currentCycle = currentCycleNumber
-    ? planProgress?.cycles?.[currentCycleNumber]
-    : null;
-  const dayLog = dayDetails ? currentCycle?.dayLogs?.[dayDetails.id] : null;
-  const exerciseLog = exerciseId
-    ? dayLog?.mainExerciseLogs?.[exerciseId]
-    : null;
-
-  const currentDayId = currentCycle?.currentDayId ?? null;
-  const dayOrder = plan?.dayOrder ?? [];
-
-  // Chronological ownership takes precedence over an anomalous future finish date.
-  const dayIndex = dayOrder.indexOf(dayId);
-  const currentDayIndex = dayOrder.indexOf(currentDayId);
-  const isFutureDay = dayIndex >= 0 && currentDayIndex >= 0 && dayIndex > currentDayIndex;
-  const dayMode = isFutureDay ? "upcoming" : dayDetails
-    ? getDayMode({
-        dayId: dayDetails.id,
-        currentDayId,
-        dayLog,
-        dayOrder,
-      })
-    : "inactive";
-
-  // Upcoming mode is preview-only: no input edits, done toggles, or close action.
+  const currentCycle = getCurrentLifecycleCycle(plan, planProgress);
+  const { dayLog, dayMode } = getWorkoutDay(plan, currentCycle, dayId);
+  const exerciseLog = dayLog?.mainExerciseLogs?.[exerciseId];
+  const target = currentCycle && dayDetails && getMainExerciseTarget(currentCycle, dayDetails, dayLog, exerciseId);
+  const canEdit = !isWorkoutBlocked && canWorkOnDay(dayMode) && Boolean(target);
   const isUpcomingPreview = dayMode === "upcoming";
-  const isActiveExerciseRoute = dayMode === "active" && isExerciseInDay;
-  const needsDayEntryFirst = isActiveExerciseRoute && !dayLog;
+  const needsDayEntryFirst = dayMode === "active" && isExerciseInDay && !dayLog;
 
-  // Adapt runtime set rows to the display shape expected by ExerciseWorkflowCard.
-  const runtimeSets =
-    exerciseLog?.sets.map((set) => ({
+  const runtimeSets = Array.isArray(exerciseLog?.sets)
+    ? exerciseLog.sets.filter(Boolean).map((set) => ({
       setNumber: set.setIndex,
       weight: set.weight,
       reps: set.reps,
       rir: set.rir,
       isDone: set.isDone,
-    })) ?? [];
-
+    }))
+    : [];
   const previewSets = buildStaticExerciseRows(exercise);
 
   // Upcoming days use static preview rows. Active/finished days use runtime rows.
   const displaySets = isUpcomingPreview ? previewSets : runtimeSets;
 
-  const resolvedMethod = resolveCycleMethodBinding({ planId, cycle: currentCycle, dayId, exerciseId });
+  const resolvedMethod = target?.method ?? resolveCycleMethodBinding({ planId, cycle: currentCycle, dayId, exerciseId });
   const methodView = { entries: {}, unavailable: false };
   if (!isUpcomingPreview && isPreacherMechanicalAddress({ planId, dayId, exerciseId })) {
     methodView.preacherBase = resolvedMethod.status === "resolved" && isPreacherMechanicalDefinition(resolvedMethod.definition);
   }
-  const canEditMethod = !isWorkoutBlocked && !isUpcomingPreview &&
-    ["active", "finished"].includes(dayMode) && dayIndex >= 0 && currentDayIndex >= dayIndex &&
-    currentCycle?.cycleNumber === currentCycleNumber && typeof currentCycle?.startedAt === "string" &&
-    currentCycle.startedAt.trim() !== "" && dayLog?.dayId === dayId && exerciseLog?.exerciseId === exerciseId;
+  const canEditMethod = canEdit && typeof currentCycle?.startedAt === "string" &&
+    currentCycle.startedAt.trim() !== "";
   const isPushUp = isPushUpMechanicalAddress({ planId, dayId, exerciseId });
-  const pushUpRow = canEditMethod && isPushUp
+  const pushUpRow = !isUpcomingPreview && target && isPushUp
     ? getBoundPushUpBodyweightRow({ planId, cycle: currentCycle, dayId, exerciseId }) : null;
   if (isPushUp && !isUpcomingPreview) methodView.pushUpBase = Boolean(pushUpRow);
   if (!isUpcomingPreview && resolvedMethod.status === "resolved") {
-    const indexes = isPushUp && !pushUpRow ? [] : getApplicableSetIndexes(resolvedMethod.definition, exerciseLog?.sets);
+    const indexes = isPushUp && (!canEditMethod || !pushUpRow)
+      ? [] : getApplicableSetIndexes(resolvedMethod.definition, exerciseLog?.sets);
     methodView.unavailable = indexes.length === 0;
     methodView.machineAssistance = canEditMethod && indexes.length === 2 &&
       resolvedMethod.definition.definitionId === "bulk-pro/assisted-pull-up-cluster/cluster" &&
@@ -189,18 +167,17 @@ export default function ExercisePage() {
     }
   } else if (!isUpcomingPreview) {
     methodView.unavailable = ["invalid", "unresolved"].includes(resolvedMethod.status) ||
-      Boolean(exerciseLog?.sets.some((row) => Object.hasOwn(row, "methodLog")));
+      Boolean(Array.isArray(exerciseLog?.sets) && exerciseLog.sets.some((row) => row && Object.hasOwn(row, "methodLog")));
   }
   // Presentation resets only when the addressed workout changes, never on input or locale.
-  methodView.key = JSON.stringify([planId, currentCycleNumber, currentCycle?.startedAt, dayId, exerciseId]);
+  methodView.key = JSON.stringify([workoutSession, planId, currentCycleNumber, currentCycle?.startedAt, dayId, exerciseId]);
 
   function handleMethodChange(setIndex, change) {
     if (!methodView.entries[setIndex]?.editable) return;
     if (change.type === "set-metric" && !isValidMethodMetricValue(change.field, change.value)) return;
     dispatch({
       type: APP_ACTIONS.UPDATE_EXERCISE_METHOD,
-      payload: { planId, cycleNumber: currentCycleNumber, cycleStartedAt: currentCycle.startedAt,
-        dayId, exerciseId, setIndex, change },
+      payload: { planId, dayId, exerciseId, ...getWorkoutAddress(currentCycle, workoutSession), setIndex, change },
     });
   }
 
@@ -220,25 +197,27 @@ export default function ExercisePage() {
 
   // Handler guards are a safety boundary: upcoming previews may render the
   // target structure, but they must not dispatch runtime updates.
-  function handleToggleSetDone(setNumber) {
-    if (isUpcomingPreview) {
+  function handleToggleSetDone(setNumber, isDone) {
+    if (!canEdit) {
       return;
     }
 
     dispatch({
-      type: APP_ACTIONS.TOGGLE_EXERCISE_SET_DONE,
+      type: APP_ACTIONS.SET_EXERCISE_SET_DONE,
       payload: {
         planId,
         dayId,
         exerciseId,
+        ...getWorkoutAddress(currentCycle, workoutSession),
         setIndex: setNumber,
+        isDone,
       },
     });
   }
 
   // Update one editable value on one prescribed runtime set row.
   function handleUpdateSetField(setNumber, field, value) {
-    if (isUpcomingPreview) {
+    if (!canEdit) {
       return;
     }
 
@@ -254,6 +233,7 @@ export default function ExercisePage() {
         planId,
         dayId,
         exerciseId,
+        ...getWorkoutAddress(currentCycle, workoutSession),
         setIndex: setNumber,
         field,
         value: sanitizedValue,
@@ -263,7 +243,7 @@ export default function ExercisePage() {
 
   // Edits are autosaved. Reviewing a closed workflow only navigates back.
   function handleCloseExercise() {
-    if (isUpcomingPreview) {
+    if (!canEdit) {
       return;
     }
 
@@ -274,6 +254,7 @@ export default function ExercisePage() {
           planId,
           dayId,
           exerciseId,
+          ...getWorkoutAddress(currentCycle, workoutSession),
           closedAt: new Date().toISOString(),
         },
       });
@@ -366,7 +347,7 @@ export default function ExercisePage() {
         <ExerciseWorkflowCard
           exercise={exercise}
           sets={displaySets}
-          isReadOnly={isUpcomingPreview}
+          isReadOnly={!canEdit}
           hasPreviousValues={hasPreviousValues}
           dayMode={dayMode}
           isClosed={Boolean(exerciseLog?.closedAt)}

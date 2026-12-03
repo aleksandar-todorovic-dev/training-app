@@ -1,3 +1,4 @@
+import { fixtureWorkoutAddress, fixtureWorkoutSession } from "./workoutRuntimeFixture.js";
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { readFileSync, readdirSync } from "node:fs";
@@ -202,11 +203,13 @@ function workout(planId) {
     return progress?.cycles[progress.currentCycleNumber] ?? null;
   };
   const send = (type, payload = {}) => {
-    state = appReducer(state, { type, payload: { planId, expectedCycle: cycle(), ...payload } });
+    state = appReducer(state, { type, payload: {
+      planId, expectedCycle: cycle(), ...fixtureWorkoutAddress(state, planId),
+      coreBlockId: getDayDetails(planId, payload.dayId)?.coreBlockId, ...payload,
+    } }, fixtureWorkoutSession);
   };
   const ensure = (dayId) => {
-    const dayDetails = getDayDetails(planId, dayId);
-    send(actions.ENSURE_DAY_LOG, { dayId, dayDetails, exercises: getExercisesForDay(planId, dayDetails.exerciseIds) });
+    send(actions.ENSURE_DAY_LOG, { dayId });
   };
   const closeCycle = () => {
     for (const dayId of getPlanById(planId).dayOrder) {
@@ -299,8 +302,8 @@ for (const planId of ["bulk-pro", "cut-pro"]) {
     const day = getDayDetails(planId, "d1");
     const exerciseId = day.exerciseIds[0];
     w.send(actions.UPDATE_EXERCISE_SET_FIELD, { dayId: "d1", exerciseId, setIndex: 1, field: "weight", value: "55" });
-    w.send(actions.TOGGLE_EXERCISE_SET_DONE, { dayId: "d1", exerciseId, setIndex: 1 });
-    w.send(actions.MARK_EXERCISE_CLOSED, { dayId: "d1", exerciseId, closedAt: "closed" });
+    w.send(actions.SET_EXERCISE_SET_DONE, { dayId: "d1", exerciseId, setIndex: 1, isDone: true });
+    w.send(actions.MARK_EXERCISE_CLOSED, { dayId: "d1", exerciseId, closedAt: "2026-11-01T10:15:00Z" });
     const store = storage();
     const oldWindow = globalThis.window;
     globalThis.window = { localStorage: store, addEventListener() {}, removeEventListener() {} };
@@ -323,8 +326,8 @@ for (const planId of ["bulk-pro", "cut-pro"]) {
         if (dayId === "d2") {
           const block = getCoreBlockById(getDayDetails(planId, dayId).coreBlockId);
           const coreExercises = getCoreExercisesByIds(block.exerciseIds);
-          w.send(actions.ENSURE_CORE_BLOCK_LOG, { dayId, coreBlock: block, coreExercises });
-          w.send(actions.TOGGLE_CORE_SET_DONE, { dayId, coreExerciseId: coreExercises[0].id, setIndex: 1 });
+          w.send(actions.ENSURE_CORE_BLOCK_LOG, { dayId, coreBlockId: block.id });
+          w.send(actions.SET_CORE_SET_DONE, { dayId, coreExerciseId: coreExercises[0].id, setIndex: 1, isDone: true });
         }
         w.send(actions.FINISH_DAY, { dayId, finishedAt: "2026-11-01T11:00:00Z" });
       }
@@ -402,8 +405,8 @@ for (const planId of ["bulk-pro", "cut-pro"]) {
     w.send(actions.UPDATE_EXERCISE_SET_FIELD, { dayId: "d1", exerciseId, setIndex: 1, field: "weight", value: "60" });
     let html = render("DayPage", w.state(), "sr-Latn", "/plan/:planId/day/:dayId", `/plan/${planId}/day/d1`);
     assert.match(html, /Odrađeno 0 glavnih serija/);
-    w.send(actions.TOGGLE_EXERCISE_SET_DONE, { dayId: "d1", exerciseId, setIndex: 1 });
-    w.send(actions.MARK_EXERCISE_CLOSED, { dayId: "d1", exerciseId, closedAt: "closed-exercise" });
+    w.send(actions.SET_EXERCISE_SET_DONE, { dayId: "d1", exerciseId, setIndex: 1, isDone: true });
+    w.send(actions.MARK_EXERCISE_CLOSED, { dayId: "d1", exerciseId, closedAt: "2026-11-01T10:15:00Z" });
     html = render("ExercisePage", w.state(), "sr-Latn", "/plan/:planId/day/:dayId/exercise/:exerciseId", `/plan/${planId}/day/d1/exercise/${exerciseId}`);
     assert.match(html, /Zatvoreno · Delimično odrađeno/);
     assert.match(html, /Nazad na pregled dana/);
@@ -415,12 +418,12 @@ for (const planId of ["bulk-pro", "cut-pro"]) {
     const day = getDayDetails(planId, "d2");
     const block = getCoreBlockById(day.coreBlockId);
     const exercises = getCoreExercisesByIds(block.exerciseIds);
-    w.send(actions.ENSURE_CORE_BLOCK_LOG, { dayId: "d2", coreBlock: block, coreExercises: exercises });
-    w.send(actions.MARK_CORE_BLOCK_CLOSED, { dayId: "d2", closedAt: "closed-core" });
+    w.send(actions.ENSURE_CORE_BLOCK_LOG, { dayId: "d2", coreBlockId: block.id });
+    w.send(actions.MARK_CORE_BLOCK_CLOSED, { dayId: "d2", closedAt: "2026-11-01T10:15:00Z" });
     html = render("CorePage", w.state(), "sr-Latn", "/plan/:planId/day/:dayId/core/:coreId", `/plan/${planId}/day/d2/core/${block.id}`);
     assert.match(html, />Zatvoreno</);
     assert.doesNotMatch(html, /Zatvoreno · Delimično odrađeno/);
-    w.send(actions.TOGGLE_CORE_SET_DONE, { dayId: "d2", coreExerciseId: exercises[0].id, setIndex: 1 });
+    w.send(actions.SET_CORE_SET_DONE, { dayId: "d2", coreExerciseId: exercises[0].id, setIndex: 1, isDone: true });
     html = render("CorePage", w.state(), "sr-Latn", "/plan/:planId/day/:dayId/core/:coreId", `/plan/${planId}/day/d2/core/${block.id}`);
     assert.match(html, /Zatvoreno · Delimično odrađeno/);
     assert.match(html, /Nazad na pregled dana/);

@@ -1,3 +1,4 @@
+import { fixtureWorkoutAddress, fixtureWorkoutSession } from "./workoutRuntimeFixture.js";
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -7,7 +8,7 @@ import { getApplicableSetIndexes } from "../src/utils/runtime/advancedMethodHelp
 import { inspectStoredAppState, migrateV1ToV2 } from "../src/storage/appStateMigration.js";
 
 let vite, build, resolve, appReducer, actions, initialState, buildRows;
-let getPlan, getExercises, getDays, getDay, getCoreBlock, getCoreExercises, getProgress;
+let getPlan, getExercises, getDays, getDay, getCoreBlock, getProgress;
 before(async () => {
   vite = await createServer({ root: fileURLToPath(new URL("../", import.meta.url)),
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },
@@ -18,7 +19,7 @@ before(async () => {
     { appReducer }, { APP_ACTIONS: actions }, { appInitialState: initialState },
     { buildInitialSetRows: buildRows }, { getPlanById: getPlan },
     { getExercisesByPlanId: getExercises }, { getDayDetailsByPlanId: getDays, getDayDetails: getDay },
-    { getCoreBlockById: getCoreBlock, getCoreExercisesByIds: getCoreExercises },
+    { getCoreBlockById: getCoreBlock },
     { getWorkoutProgress: getProgress },
   ] = await Promise.all([
     "utils/runtime/advancedMethodContextHelpers.js", "state/appReducer.js", "state/appActions.js",
@@ -90,11 +91,10 @@ const start = (state = structuredClone(initialState), planId = "bulk-pro") => {
   const startedAt = new Date(Date.UTC(2026, 10, 16, 10, 0, expectedCycle?.cycleNumber ?? 0)).toISOString();
   return appReducer(state, { type: actions.START_PLAN_CYCLE, payload: { planId, expectedCycle, startedAt } });
 };
-function ensure(state, dayId = "d1", planId = "bulk-pro", exercises = null) {
-  const dayDetails = getDay(planId, dayId);
+function ensure(state, dayId = "d1", planId = "bulk-pro", extra = {}) {
   return appReducer(state, { type: actions.ENSURE_DAY_LOG, payload: {
-    planId, dayDetails, exercises: exercises ?? getExercises(planId).filter((exercise) => dayDetails.exerciseIds.includes(exercise.id)),
-  } });
+    planId, dayId, ...fixtureWorkoutAddress(state, planId), ...extra,
+  } }, fixtureWorkoutSession);
 }
 const finishTime = (dayId) => `2026-11-16T11:0${dayId.slice(1)}:00Z`;
 function finish(state, dayId) {
@@ -121,7 +121,7 @@ test("new Bulk/Cut cycles install only the approved snapshot and keep lazy logs 
 });
 
 test("production activates ten Bulk bindings and eleven applicable rows, including one Push-up row", () => {
-  const state = start();
+  let state = start();
   const current = cycle(state);
   const { exercises } = current.methodBindings;
   assert.equal(advancedMethodDefinitions.length, 10);
@@ -140,6 +140,7 @@ test("production activates ten Bulk bindings and eleven applicable rows, includi
         assert.deepEqual(exerciseLog.sets, [{ setIndex: 1, weight: "", reps: "", rir: "", isDone: false }]);
       }
     }
+    state = finish(state, dayId);
   }
   assert.equal(positions, 11);
 });
@@ -149,7 +150,7 @@ test("only a new cycle gains a fresh snapshot; legacy unvisited days never backf
   delete cycle(legacy).methodBindings;
   const before = JSON.stringify(legacy);
   freeze(legacy);
-  const opened = ensure(legacy, "d4");
+  const opened = ensure(["d1", "d2", "d3"].reduce(finish, legacy), "d4");
   assert.equal(Object.hasOwn(cycle(opened), "methodBindings"), false);
   assert.equal(resolve({ ...address(cycle(opened)), dayId: "d4", exerciseId: "face-away-cable-curl" }).status, "unbound");
   const completed = complete(opened);
@@ -447,8 +448,10 @@ test("regular Bulk rows, Cut rows and absent bindings retain the static scaffold
     }
   }
   const state = start(); delete cycle(state).methodBindings.exercises["incline-db-press"];
-  assert.equal(ensure(state, "d1", "bulk-pro", [{ id: "incline-db-press", setCount: 2 }])
-    .progressByPlan["bulk-pro"].cycles[1].dayLogs.d1.mainExerciseLogs["incline-db-press"].sets.length, 2);
+  const planId = "bulk-pro";
+  const logs = cycle(ensure(state, "d1", planId, { exercises: [{ id: "incline-db-press", setCount: 2 }] })).dayLogs.d1.mainExerciseLogs;
+  assert.equal(logs["incline-db-press"].sets.length, 3);
+  assert.deepEqual(Object.keys(logs), getDay(planId, "d1").exerciseIds);
 });
 
 test("post-row applicability reuses the accepted complete-scaffold and ordering contract", () => {
@@ -483,11 +486,11 @@ test("main/Core progress, closure and field-by-field legacy carry-over remain in
   let state = ensure(start());
   delete cycle(state).methodBindings;
   Object.assign(inclineRows(state)[2], { weight: "24", reps: "10", rir: "2", isDone: true });
-  state = ensure(state, "d2");
+  state = ensure(finish(state, "d1"), "d2");
   const block = getCoreBlock(getDay("bulk-pro", "d2").coreBlockId);
   state = appReducer(state, { type: actions.ENSURE_CORE_BLOCK_LOG, payload: {
-    planId: "bulk-pro", dayId: "d2", coreBlock: block, coreExercises: getCoreExercises(block.exerciseIds),
-  } });
+    planId: "bulk-pro", dayId: "d2", coreBlockId: block.id, ...fixtureWorkoutAddress(state, "bulk-pro"),
+  } }, fixtureWorkoutSession);
   const coreLog = cycle(state).dayLogs.d2.coreBlockLog;
   const coreSet = Object.values(coreLog.coreExerciseLogs)[0].sets[0];
   coreSet.isDone = true; coreSet.rir = "2";

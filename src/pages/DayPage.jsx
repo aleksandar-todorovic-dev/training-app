@@ -14,7 +14,7 @@ import { APP_ACTIONS } from "../state/appActions";
 import { useAppState } from "../state/useAppState";
 import { getExerciseStatus } from "../utils/runtime/exerciseStatusHelpers";
 import { getCoreBlockStatus } from "../utils/runtime/coreStatusHelpers";
-import { getDayMode } from "../utils/runtime/dayModeHelpers";
+import { getWorkoutAddress, getWorkoutDay } from "../utils/runtime/workoutContext";
 import { canFinishTrainingDay, getCurrentLifecycleCycle } from "../utils/runtime/cycleStatusHelpers";
 import { resolveCycleMethodBinding } from "../utils/runtime/advancedMethodContextHelpers.js";
 import { isPreacherMechanicalAddress, isPreacherMechanicalDefinition, isPushUpMechanicalAddress } from "../utils/runtime/advancedMethodValidation.js";
@@ -162,7 +162,7 @@ export default function DayPage() {
 function DayWorkout({ planId, dayId }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const { state, dispatch, isPersistenceAvailable } = useAppState();
+  const { state, dispatch, isPersistenceAvailable, workoutSession } = useAppState();
 
   const [isWarmupOpen, setIsWarmupOpen] = useState(false);
   const [finishDayCycle, setFinishDayCycle] = useState(null);
@@ -197,23 +197,9 @@ function DayWorkout({ planId, dayId }) {
 
   const planProgress = state.progressByPlan[planId];
   const currentCycleNumber = planProgress?.currentCycleNumber;
-  const currentCycle = currentCycleNumber
-    ? planProgress?.cycles?.[currentCycleNumber]
-    : null;
-
-  const dayLog = dayDetails ? currentCycle?.dayLogs?.[dayDetails.id] : null;
+  const currentCycle = getCurrentLifecycleCycle(plan, planProgress);
+  const { dayLog, dayMode } = getWorkoutDay(plan, currentCycle, dayId);
   const coreBlockLog = dayLog?.coreBlockLog ?? null;
-  const currentDayId = currentCycle?.currentDayId ?? null;
-  const dayOrder = plan?.dayOrder ?? [];
-
-  const dayMode = dayDetails
-    ? getDayMode({
-        dayId: dayDetails.id,
-        currentDayId,
-        dayLog,
-        dayOrder,
-      })
-    : "inactive";
   const preacher = exercises.find(({ id }) => isPreacherMechanicalAddress({ planId, dayId, exerciseId: id }));
   let preacherNote;
   if (preacher) {
@@ -232,19 +218,12 @@ function DayWorkout({ planId, dayId }) {
   // Active days lazily create their runtime day log.
   // Finished/upcoming days must not create new logs from this page.
   useEffect(() => {
-    if (!plan || !dayDetails || dayMode !== "active") {
-      return;
-    }
-
+    if (dayMode !== "active" || dayLog !== undefined) return;
     dispatch({
       type: APP_ACTIONS.ENSURE_DAY_LOG,
-      payload: {
-        planId,
-        dayDetails,
-        exercises,
-      },
+      payload: { planId, dayId, ...getWorkoutAddress(currentCycle, workoutSession) },
     });
-  }, [dispatch, plan, planId, dayDetails, exercises, dayMode]);
+  }, [dispatch, planId, dayId, currentCycle, workoutSession, dayMode, dayLog]);
 
   const progress = getWorkoutProgress(dayLog, dayDetails?.exerciseIds);
   const { totalExerciseCount, completedExerciseCount, performedMainSetCount } =
@@ -270,10 +249,9 @@ function DayWorkout({ planId, dayId }) {
   const coreStatus = getCoreBlockStatus(coreBlockLog);
   const modeCopy = getModeCopy(dayMode);
   const isActiveDay = dayMode === "active";
-  const lifecycleCycle = getCurrentLifecycleCycle(plan, planProgress);
-  const canFinishDay = canFinishTrainingDay(plan, lifecycleCycle, dayId);
+  const canFinishDay = canFinishTrainingDay(plan, currentCycle, dayId);
   // Discard the confirmation when its cycle snapshot is replaced.
-  if (finishDayCycle && (!canFinishDay || finishDayCycle !== lifecycleCycle)) {
+  if (finishDayCycle && (!canFinishDay || finishDayCycle !== currentCycle)) {
     setFinishDayCycle(null);
   }
 
@@ -289,7 +267,7 @@ function DayWorkout({ planId, dayId }) {
 
   // Finish day records day-level close intent and returns to Cycle.
   function handleConfirmFinishDay() {
-    if (!canFinishDay || finishDayCycle !== lifecycleCycle) return;
+    if (!canFinishDay || finishDayCycle !== currentCycle) return;
     dispatch({
       type: APP_ACTIONS.FINISH_DAY,
       payload: {
@@ -496,7 +474,7 @@ function DayWorkout({ planId, dayId }) {
               <p className="mt-2 text-sm leading-6 text-[#AAB2BA]">{t("All main exercises are complete or closed. Review anything you need, then move the cycle forward when ready.")}</p>
               <button
                 type="button"
-                onClick={() => setFinishDayCycle(lifecycleCycle)}
+                onClick={() => setFinishDayCycle(currentCycle)}
                 className="mt-4 inline-flex min-h-12 w-full items-center justify-center rounded-xl bg-[#B8F36B] px-5 text-sm font-semibold text-[#0B0E11] transition duration-150 ease-out hover:bg-[#C8F78F] active:scale-[0.985] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C8F78F] focus-visible:ring-offset-2 focus-visible:ring-offset-[#151B19] motion-reduce:transition-none motion-reduce:active:scale-100"
               >{t("Finish day")}<CheckCircle2 className="ml-2 h-4 w-4" aria-hidden="true" />
               </button>
@@ -558,7 +536,7 @@ function DayWorkout({ planId, dayId }) {
           <section className="border-t border-[#2A3138] pt-4">
             <button
               type="button"
-              onClick={() => setFinishDayCycle(lifecycleCycle)}
+              onClick={() => setFinishDayCycle(currentCycle)}
               className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl border border-[#3A434C] bg-[#13181D]/65 px-5 text-sm font-semibold text-[#AAB2BA] transition duration-150 ease-out hover:border-[#56616B] hover:bg-[#171D22] hover:text-[#F3F5F1] active:scale-[0.985] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#B8F36B]/55 focus-visible:ring-offset-2 focus-visible:ring-offset-[#070A0C] motion-reduce:transition-none motion-reduce:active:scale-100"
             >
               <CheckCircle2 className="h-4 w-4" aria-hidden="true" />{t("Finish day")}</button>

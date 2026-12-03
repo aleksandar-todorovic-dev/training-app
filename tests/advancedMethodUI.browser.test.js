@@ -1,3 +1,4 @@
+import { fixtureWorkoutAddress, fixtureWorkoutSession } from "./workoutRuntimeFixture.js";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Buffer } from "node:buffer";
@@ -103,8 +104,8 @@ test("isolated Chrome: advanced method UI, cycle lifecycle and mobile layout", {
       } }] });
     await server.listen();
     const load = (path) => server.ssrLoadModule(`/src/${path}`);
-    const [{ appReducer }, { APP_ACTIONS: actions }, { appInitialState }, { getDayDetails }, { getExercisesForDay }] = await Promise.all([
-      "state/appReducer.js", "state/appActions.js", "state/appInitialState.js", "data/dayDetails/index.js", "data/exercises/index.js",
+    const [{ appReducer }, { APP_ACTIONS: actions }, { appInitialState }] = await Promise.all([
+      "state/appReducer.js", "state/appActions.js", "state/appInitialState.js",
     ].map(load));
     const dayOrder = ["d1", "d2", "d3", "d4", "d5", "d6"];
     const planCycle = (state, planId) => {
@@ -112,10 +113,9 @@ test("isolated Chrome: advanced method UI, cycle lifecycle and mobile layout", {
       return progress?.cycles[progress.currentCycleNumber] ?? null;
     };
     function prepareDay(state, planId, dayId) {
-      const dayDetails = getDayDetails(planId, dayId);
       return appReducer(state, { type: actions.ENSURE_DAY_LOG, payload: {
-        planId, dayDetails, exercises: getExercisesForDay(planId, dayDetails.exerciseIds),
-      } });
+        planId, dayId, ...fixtureWorkoutAddress(state, planId),
+      } }, fixtureWorkoutSession);
     }
     function closeFixtureDay(state, planId, dayId) {
       const opened = prepareDay(state, planId, dayId);
@@ -474,17 +474,26 @@ test("isolated Chrome: advanced method UI, cycle lifecycle and mobile layout", {
       await toggleMechanical();
       await click(`${pushUpHistory} button`);
       assert.match(await evaluate(`document.querySelector('${pushUpHistory}').innerText`), /Measurement not recorded[\s\S]*Base set not marked performed/);
-      for (const edit of [
-        (state) => { bulkProgress(state).cycles[1].methodBindings.exercises[pushUpId].revision = 99; },
-        (state) => { pushUpRow(state).setIndex = 2; },
+      for (const [kind, edit] of [
+        ["unknown revision", (state) => { bulkProgress(state).cycles[1].methodBindings.exercises[pushUpId].revision = 99; }],
+        ["wrong set index", (state) => { pushUpRow(state).setIndex = 2; }],
       ]) {
         const unresolved = fixture("bulk-pro", "d5");
         edit(unresolved);
         await seed(unresolved, pushUpRoute);
         assert.equal(await evaluate("document.querySelector('[data-mechanical]')"), null);
-        assert.equal(await evaluate("document.querySelectorAll('[name$=-weight]').length"), 1);
+        assert.equal(await evaluate("document.querySelectorAll('[name$=-weight]').length"), kind === "unknown revision" ? 1 : 0);
         assert.match(await evaluate("document.body.innerText"), /Structured continuation logging is unavailable/);
+        assert.deepEqual(await evaluate("window.__writes"), []);
       }
+      const noStart = fixture("bulk-pro", "d5");
+      bulkProgress(noStart).cycles[1].startedAt = null;
+      pushUpRow(noStart).weight = rawWeight;
+      await seed(noStart, pushUpRoute);
+      assert.equal(await evaluate("document.querySelector('[name$=-weight], [data-mechanical]')"), null);
+      assert.equal(await evaluate(`document.querySelector('${anomaly}').textContent`), rawWeight);
+      assert.equal(await evaluate("Boolean(document.querySelector('[name=set-1-reps]'))"), true);
+      assert.deepEqual(await evaluate("window.__writes"), []);
       t.diagnostic(`Push-up review screenshots: ${directory}`);
     });
     if (syntheticPushUp) {
@@ -674,7 +683,7 @@ test("isolated Chrome: advanced method UI, cycle lifecycle and mobile layout", {
       assert.equal(await evaluate(`${phase}.restSeconds`), "");
       assert.equal(await evaluate(`document.querySelector(${selector('[id$="-body"]')}).innerText.includes('Required measurement missing')`), false);
       const action = await evaluate("window.__actions.find(a=>a.type==='UPDATE_EXERCISE_METHOD')");
-      assert.deepEqual(action.payload, { planId: "bulk-pro", cycleNumber: 1, cycleStartedAt: "2026-11-17T10:00:00Z", dayId: "d1", exerciseId: "incline-db-press", setIndex: 3,
+      assert.deepEqual(action.payload, { planId: "bulk-pro", workoutSession: await evaluate("window.__qa.workoutSession"), cycleNumber: 1, cycleStartedAt: "2026-11-17T10:00:00Z", dayId: "d1", exerciseId: "incline-db-press", setIndex: 3,
         change: { type: "set-metric", phaseId: "extra-reps", field: "reps", value: "3" } });
     });
     await t.test("raw invalid replacement/paste preserves the value, record, focus and storage", async () => {
@@ -1216,7 +1225,7 @@ test("isolated Chrome: advanced method UI, cycle lifecycle and mobile layout", {
       assert.equal(await evaluate(`document.querySelector('${set2} [data-assistance=same]').disabled`), true);
       // Queue a real base edit immediately before the UI confirmation reaches the reducer.
       await evaluate(`window.__beforeMethod = {type:'UPDATE_EXERCISE_SET_FIELD', payload:{
-        planId:'bulk-pro',dayId:'d5',exerciseId:'assisted-pull-up-cluster',setIndex:1,field:'weight',value:'35'}}`);
+        planId:'bulk-pro',dayId:'d5',exerciseId:'assisted-pull-up-cluster',setIndex:1,field:'weight',value:'35', workoutSession:window.__qa.workoutSession, cycleNumber:1, cycleStartedAt:window.__qa.state.progressByPlan['bulk-pro'].cycles[1].startedAt}}`);
       await click(set1 + " [data-assistance=same]");
       assert.equal(burstOf((await clusterRows())[0]), undefined);
       assert.match(await evaluate(`document.querySelector('${set1}').innerText`), /Assistance was not updated/);

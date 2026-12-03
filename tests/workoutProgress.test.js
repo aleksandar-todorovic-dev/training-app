@@ -1,3 +1,4 @@
+import { fixtureWorkoutAddress, fixtureWorkoutSession } from "./workoutRuntimeFixture.js";
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -16,7 +17,7 @@ import {
 // These checks exercise reducers and server-rendered content, not browser effects.
 let vite;
 let appReducer, actions, appInitialState, AppStateContext;
-let getDayDetails, getDayDetailsByPlanId, getExercisesForDay;
+let getDayDetails, getDayDetailsByPlanId;
 let getCoreBlockById, getCoreExercisesByIds, getCycleSummary;
 let getMissingValueWarningSummary;
 let DayPage, ExercisePage, CorePage, CyclePage, FinishDaySheet;
@@ -35,7 +36,6 @@ before(async () => {
     { appInitialState },
     { AppStateContext },
     { getDayDetails, getDayDetailsByPlanId },
-    { getExercisesForDay },
     { getCoreBlockById, getCoreExercisesByIds },
     { getCycleSummary },
     { getMissingValueWarningSummary },
@@ -50,7 +50,6 @@ before(async () => {
     "state/appInitialState.js",
     "state/AppStateContext.js",
     "data/dayDetails/index.js",
-    "data/exercises/index.js",
     "data/core/index.js",
     "utils/runtime/cycleSummaryHelpers.js",
     "utils/runtime/missingValueWarningHelpers.js",
@@ -69,20 +68,20 @@ function workout(planId, dayId = "d1") {
     return progress?.cycles[progress.currentCycleNumber] ?? null;
   };
   const send = (type, payload = {}) => {
-    state = appReducer(state, { type, payload: { planId, dayId, expectedCycle: cycle(), ...payload } });
+    const addressDay = payload.dayId ?? dayId;
+    state = appReducer(state, { type, payload: {
+      planId, dayId: addressDay, expectedCycle: cycle(), ...fixtureWorkoutAddress(state, planId),
+      coreBlockId: getDayDetails(planId, addressDay)?.coreBlockId, ...payload,
+    } }, fixtureWorkoutSession);
   };
   const ensureDay = (id) => {
-    const dayDetails = getDayDetails(planId, id);
-    send(actions.ENSURE_DAY_LOG, {
-      dayDetails,
-      exercises: getExercisesForDay(planId, dayDetails.exerciseIds),
-    });
+    send(actions.ENSURE_DAY_LOG, { dayId: id });
   };
   send(actions.START_PLAN_CYCLE, { startedAt: "2026-10-31T10:00:00Z" });
-  ensureDay("d1");
-  if (dayId === "d2") {
-    send(actions.FINISH_DAY, { dayId: "d1", finishedAt: "2026-10-31T10:01:00Z" });
-    ensureDay("d2");
+  for (const day of getDayDetailsByPlanId(planId)) {
+    ensureDay(day.id);
+    if (day.id === dayId) break;
+    send(actions.FINISH_DAY, { dayId: day.id, finishedAt: "2026-10-31T10:01:00Z" });
   }
   const details = getDayDetails(planId, dayId);
   const closeCycle = () => {
@@ -96,13 +95,13 @@ function workout(planId, dayId = "d1") {
   const progress = () => getWorkoutProgress(day(), details.exerciseIds);
   const exerciseId = details.exerciseIds[0];
   const toggle = (id = exerciseId, setIndex = 1) =>
-    send(actions.TOGGLE_EXERCISE_SET_DONE, { exerciseId: id, setIndex });
+    send(actions.SET_EXERCISE_SET_DONE, { exerciseId: id, setIndex, isDone: true });
   const closeDay = () =>
     send(actions.FINISH_DAY, { finishedAt: "2026-10-31T11:00:00Z" });
   const coreBlock = getCoreBlockById(details.coreBlockId);
   const coreExercises = getCoreExercisesByIds(coreBlock?.exerciseIds);
   const ensureCore = () =>
-    send(actions.ENSURE_CORE_BLOCK_LOG, { coreBlock, coreExercises });
+    send(actions.ENSURE_CORE_BLOCK_LOG, { coreBlockId: coreBlock.id });
   const render = (Page, path, url) => renderToStaticMarkup(
     h(AppStateContext.Provider, { value: { state, dispatch: send, isPersistenceAvailable: true } },
       h(MemoryRouter, { initialEntries: [url] },
@@ -151,7 +150,7 @@ for (const planId of ["bulk-pro", "cut-pro"]) {
     w.send(actions.UPDATE_EXERCISE_SET_FIELD, {
       exerciseId: w.exerciseId, setIndex: 1, field: "weight", value: "50",
     });
-    w.send(actions.MARK_EXERCISE_CLOSED, { exerciseId: w.exerciseId, closedAt: "closed" });
+    w.send(actions.MARK_EXERCISE_CLOSED, { exerciseId: w.exerciseId, closedAt: "2026-11-01T10:15:00Z" });
     assert.equal(w.progress().performedMainSetCount, 0);
     assert.equal(w.progress().completedExerciseCount, 0);
     assert.match(w.renderDay(), /0 main sets performed/);
@@ -181,7 +180,7 @@ for (const planId of ["bulk-pro", "cut-pro"]) {
   test(`${planId}: reopening a closed partial exercise offers return, not finish`, () => {
     const w = workout(planId);
     w.toggle();
-    w.send(actions.MARK_EXERCISE_CLOSED, { exerciseId: w.exerciseId, closedAt: "closed" });
+    w.send(actions.MARK_EXERCISE_CLOSED, { exerciseId: w.exerciseId, closedAt: "2026-11-01T10:15:00Z" });
     const before = JSON.stringify(w.state());
     const html = w.renderExercise();
     assert.match(html, /Closed partial/);
@@ -214,8 +213,8 @@ for (const planId of ["bulk-pro", "cut-pro"]) {
   test(`${planId}: Core-only work remains separate and is acknowledged after closing`, () => {
     const w = workout(planId, "d2");
     w.ensureCore();
-    w.send(actions.TOGGLE_CORE_SET_DONE, { coreExerciseId: w.coreExercises[0].id, setIndex: 1 });
-    w.send(actions.MARK_CORE_BLOCK_CLOSED, { closedAt: "closed" });
+    w.send(actions.SET_CORE_SET_DONE, { coreExerciseId: w.coreExercises[0].id, setIndex: 1, isDone: true });
+    w.send(actions.MARK_CORE_BLOCK_CLOSED, { closedAt: "2026-11-01T10:15:00Z" });
     assert.match(w.renderCore(), /Closed partial/);
     assert.match(w.renderCore(), /Return to day/);
     assert.doesNotMatch(w.renderCore(), /Finish core block/);
@@ -243,8 +242,10 @@ for (const planId of ["bulk-pro", "cut-pro"]) {
     const w = workout(planId);
     const finishedAt = "2026-10-31T11:00:00Z";
     const replayTime = "2026-10-31T12:00:00Z";
-    w.ensureDay("d2");
     const before = w.state();
+    w.ensureDay("d2");
+    assert.equal(w.state(), before);
+    w.cycle().dayLogs.d2 = workout(planId, "d2").day();
     for (const payload of [
       { dayId: "d2", finishedAt },
       { dayId: "unknown", finishedAt },
@@ -350,7 +351,7 @@ for (const planId of ["bulk-pro", "cut-pro"]) {
     }
     w.closeDay();
     w.day().finishedAt = "legacy-closure-marker";
-    w.ensureDay("d4");
+    w.cycle().dayLogs.d4 = workout(planId, "d4").day();
     w.cycle().dayLogs.d4.finishedAt = "out-of-order-closure";
     w.ensureDay("d2");
     const anomaly = w.state();
@@ -420,7 +421,7 @@ for (const planId of ["bulk-pro", "cut-pro"]) {
     w.send(actions.UPDATE_CORE_SET_FIELD, {
       coreExerciseId: w.coreExercises[0].id, setIndex: 1, field: "rir", value: "2",
     });
-    w.send(actions.TOGGLE_CORE_SET_DONE, { coreExerciseId: w.coreExercises[0].id, setIndex: 1 });
+    w.send(actions.SET_CORE_SET_DONE, { coreExerciseId: w.coreExercises[0].id, setIndex: 1, isDone: true });
     for (const day of getDayDetailsByPlanId(planId).slice(1)) {
       w.ensureDay(day.id);
       w.send(actions.FINISH_DAY, { dayId: day.id, finishedAt: "2026-10-31T11:00:00Z" });
@@ -479,7 +480,7 @@ test("method editors require exact bindings and intact existing runtime context"
 
 test("precreated future finished logs cannot expose any Exercise editing controls", () => {
   const w = workout("bulk-pro");
-  w.ensureDay("d4");
+  w.cycle().dayLogs.d4 = workout("bulk-pro", "d4").day();
   w.cycle().dayLogs.d4.finishedAt = "anomalous-future-finish";
   const before = JSON.stringify(w.state());
   const html = w.renderExercise("d4", "face-away-cable-curl");

@@ -1,3 +1,5 @@
+import { getCurrentLifecycleCycle, isCompletedTrainingCycle } from "../utils/runtime/cycleStatusHelpers";
+import { getWorkoutDay } from "../utils/runtime/workoutContext";
 import { performedSetLabel, closedDayCopy } from "../i18n/translate.js";
 import { useTranslation } from "../i18n/useTranslation";
 import { useEffect, useRef } from "react";
@@ -22,7 +24,7 @@ import { getDaysByPlanId } from "../data/days";
 import { getDayDetails } from "../data/dayDetails";
 import { getExercisesForDay } from "../data/exercises";
 import { getExerciseStatus } from "../utils/runtime/exerciseStatusHelpers";
-import { getDayMode, getDayModeLabel } from "../utils/runtime/dayModeHelpers";
+import { getDayModeLabel } from "../utils/runtime/dayModeHelpers";
 import {
   getWorkoutProgress,
   getClosedDayPresentation,
@@ -114,21 +116,11 @@ function getHeroCtaLabel({
 // It never creates or mutates a day, exercise, or core log.
 function getDayRuntimeSummary({
   t,
-  planId,
+  plan,
   day,
   currentCycle,
-  currentDayId,
-  dayOrder,
 }) {
-  const dayDetails = getDayDetails(planId, day.id);
-  const dayLog = currentCycle?.dayLogs?.[day.id];
-
-  const dayMode = getDayMode({
-    dayId: day.id,
-    currentDayId,
-    dayLog,
-    dayOrder,
-  });
+  const { dayDetails, dayLog, dayMode } = getWorkoutDay(plan, currentCycle, day.id);
 
   const progress = getWorkoutProgress(dayLog, dayDetails?.exerciseIds);
   const { completedExerciseCount, totalExerciseCount } = progress;
@@ -309,10 +301,9 @@ export default function CyclePage() {
 
   const planProgress = state.progressByPlan[planId];
   const currentCycleNumber = planProgress?.currentCycleNumber ?? 1;
-  const currentCycle = planProgress?.cycles?.[currentCycleNumber] ?? null;
+  const currentCycle = getCurrentLifecycleCycle(plan, planProgress);
   const currentDayId = currentCycle?.currentDayId ?? "d1";
-  const dayOrder = plan?.dayOrder ?? days.map((day) => day.id);
-  const isCycleComplete = Boolean(currentCycle?.completedAt);
+  const isCycleComplete = isCompletedTrainingCycle(plan, currentCycle);
   const isCutPlan = planId === "cut-pro";
 
   useEffect(() => {
@@ -327,11 +318,9 @@ export default function CyclePage() {
     day,
     ...getDayRuntimeSummary({
       t,
-      planId,
+      plan,
       day,
       currentCycle,
-      currentDayId,
-      dayOrder,
     }),
   }));
 

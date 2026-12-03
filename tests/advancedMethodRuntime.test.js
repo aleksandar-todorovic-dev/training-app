@@ -1,3 +1,4 @@
+import { fixtureWorkoutAddress, fixtureWorkoutSession } from "./workoutRuntimeFixture.js";
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -16,7 +17,7 @@ import { createAppStatePersistence, WORKOUT_STORAGE_KEYS } from "../src/storage/
 const preacher = {
   planId: "bulk-pro", exerciseId: "preacher-curl-mechanical", dayId: "d6", setIndex: 1,
 };
-let vite, appReducer, actions, initialState, findAttempt;
+let vite, reduce, actions, initialState, findAttempt;
 let getPlan, getDay, getDays, getExercises, getCoreBlock, getCoreExercises, getProgress, getSummary, getCarryOver;
 let getAllExercises, buildCarryOver, hasCarryOver;
 let getWarnings, getBodyweightRow;
@@ -26,7 +27,7 @@ before(async () => {
     optimizeDeps: { noDiscovery: true, include: [] }, appType: "custom" });
   const load = (path) => vite.ssrLoadModule(`/src/${path}`);
   [
-    { appReducer }, { APP_ACTIONS: actions }, { appInitialState: initialState },
+    { appReducer: reduce }, { APP_ACTIONS: actions }, { appInitialState: initialState },
     { findPreviousCompatibleMethodAttempt: findAttempt, getBoundPushUpBodyweightRow: getBodyweightRow }, { getPlanById: getPlan },
     { getDayDetails: getDay, getDayDetailsByPlanId: getDays },
     { getExercisesForDay: getExercises, getExercisesByPlanId: getAllExercises },
@@ -70,28 +71,30 @@ const cycle = (state, planId = "bulk-pro") => {
   const progress = state.progressByPlan[planId];
   return progress?.cycles[progress.currentCycleNumber] ?? null;
 };
+const appReducer = (state, action) => reduce(state, action, fixtureWorkoutSession);
+function edit(state, action) {
+  return appReducer(state, { ...action, payload: {
+    ...fixtureWorkoutAddress(state, action.payload.planId), ...action.payload,
+  } });
+}
 function start(state = structuredClone(initialState), startedAt, planId = "bulk-pro") {
   const expectedCycle = cycle(state, planId);
   const time = startedAt ?? new Date(Date.UTC(2026, 10, 16 + (expectedCycle?.cycleNumber ?? 0), 10)).toISOString();
   return appReducer(state, { type: actions.START_PLAN_CYCLE, payload: { planId, expectedCycle, startedAt: time } });
 }
 function ensure(state, dayId = "d1", planId = "bulk-pro") {
-  const dayDetails = getDay(planId, dayId);
-  return appReducer(state, { type: actions.ENSURE_DAY_LOG, payload: {
-    planId, dayDetails, exercises: getExercises(planId, dayDetails.exerciseIds),
-  } });
+  return edit(state, { type: actions.ENSURE_DAY_LOG, payload: { planId, dayId } });
 }
 function workout(pilot = incline) {
-  const state = ensure(start(undefined, undefined, pilot.planId), pilot.dayId, pilot.planId);
-  cycle(state, pilot.planId).currentDayId = pilot.dayId;
-  return state;
+  const started = start(undefined, undefined, pilot.planId);
+  return ensure(advanceTo(started, pilot.dayId, pilot.planId), pilot.dayId, pilot.planId);
 }
 const rowInCycle = (current, pilot = incline) => current.dayLogs[pilot.dayId].mainExerciseLogs[pilot.exerciseId].sets
   .find((row) => row.setIndex === pilot.setIndex);
 const row = (state, pilot = incline) => rowInCycle(cycle(state, pilot.planId), pilot);
 function payload(state, change = metric(), pilot = incline) {
   const current = cycle(state, pilot.planId);
-  return { planId: pilot.planId, cycleNumber: current.cycleNumber, cycleStartedAt: current.startedAt,
+  return { planId: pilot.planId, workoutSession: fixtureWorkoutSession, cycleNumber: current.cycleNumber, cycleStartedAt: current.startedAt,
     dayId: pilot.dayId, exerciseId: pilot.exerciseId, setIndex: pilot.setIndex, change };
 }
 const update = (state, change, pilot = incline) => appReducer(state,
@@ -154,6 +157,7 @@ test("first confirmation, first metric and initial skip never require a base Don
 for (const [field, values] of [
   ["planId", [undefined, null, 1, "", "unknown", "cut-pro", "__proto__"]],
   ["cycleNumber", [undefined, "1", 0, -1, 1.5, 2, Number.MAX_SAFE_INTEGER + 1, Infinity]],
+  ["workoutSession", [undefined, null, 2, "1"]],
   ["cycleStartedAt", [undefined, null, 1, "", "stale-start", "2026-11-16T10:00:00Z "]],
   ["dayId", [undefined, null, 1, "", "d2", "unknown", "__proto__"]],
   ["exerciseId", [undefined, null, 1, "", "smith-bench-press", "face-away-cable-curl", "unknown"]],
@@ -270,19 +274,19 @@ test("malformed previous method records remain intact rather than being replaced
 test("a precreated upcoming log never grants method edits, even with a finish timestamp", () => {
   const curl = pilots[1];
   for (const finishedAt of [null, "synthetic-precreated-finish"]) {
-    const state = ensure(workout(), "d4");
+    const state = workout();
+    cycle(state).dayLogs.d4 = cycle(workout(curl)).dayLogs.d4;
     cycle(state).dayLogs.d4.finishedAt = finishedAt;
     reject(state, payload(state, choice("record"), curl));
   }
 });
 
 test("finished days stay editable within the current cycle without changing lifecycle or Core", () => {
-  let state = ensure(workout(), "d2");
+  let state = ensure(finishDay(workout(), "d1"), "d2");
   const block = getCoreBlock(getDay("bulk-pro", "d2").coreBlockId);
-  state = appReducer(state, { type: actions.ENSURE_CORE_BLOCK_LOG, payload: {
-    planId: "bulk-pro", dayId: "d2", coreBlock: block, coreExercises: getCoreExercises(block.exerciseIds),
+  state = edit(state, { type: actions.ENSURE_CORE_BLOCK_LOG, payload: {
+    planId: "bulk-pro", dayId: "d2", coreBlockId: block.id,
   } });
-  state = finishDay(state, "d1");
   cycle(state).dayLogs.d1.mainExerciseLogs[incline.exerciseId].closedAt = "closed-exercise";
   const original = freeze(state);
   const beforeProgress = getProgress(cycle(state).dayLogs.d1, getDay("bulk-pro", "d1").exerciseIds);
@@ -316,15 +320,15 @@ test("base Done/undo, closure, new cycles and standard carry-over never transfer
   let state = workout();
   Object.assign(row(state), { weight: "24", reps: "10", rir: "2" });
   state = update(state, execution()); const method = row(state).methodLog;
-  const toggle = { type: actions.TOGGLE_EXERCISE_SET_DONE,
-    payload: { planId: "bulk-pro", dayId: "d1", exerciseId: incline.exerciseId, setIndex: 3 } };
-  state = appReducer(freeze(state), toggle);
-  state = appReducer(freeze(state), toggle);
+  const toggle = { type: actions.SET_EXERCISE_SET_DONE,
+    payload: { planId: "bulk-pro", dayId: "d1", exerciseId: incline.exerciseId, setIndex: 3, isDone: true } };
+  state = edit(freeze(state), toggle);
+  state = edit(freeze(state), { ...toggle, payload: { ...toggle.payload, isDone: false } });
   assert.equal(row(state).isDone, false); assert.equal(row(state).methodLog, method);
-  state = appReducer(state, { type: actions.UPDATE_EXERCISE_SET_FIELD,
+  state = edit(state, { type: actions.UPDATE_EXERCISE_SET_FIELD,
     payload: { planId: "bulk-pro", dayId: "d1", exerciseId: incline.exerciseId, setIndex: 3, field: "weight", value: "24" } });
   assert.equal(row(state).methodLog, method);
-  state = appReducer(state, toggle);
+  state = edit(state, toggle);
   state = advanceTo(state);
   const first = cycle(state);
   state = ensure(start(freeze(state)));
@@ -514,17 +518,17 @@ function finishTime(dayId) {
   return `2026-11-16T11:0${dayId.slice(1)}:00Z`;
 }
 
-function advanceTo(state, dayId) {
-  const order = getPlan("bulk-pro").dayOrder;
-  const from = order.indexOf(cycle(state).currentDayId);
+function advanceTo(state, dayId, planId = "bulk-pro") {
+  const order = getPlan(planId).dayOrder;
+  const from = order.indexOf(cycle(state, planId).currentDayId);
   const until = dayId ? order.indexOf(dayId) : order.length;
-  return order.slice(from, until).reduce(finishDay, state);
+  return order.slice(from, until).reduce((next, id) => finishDay(next, id, planId), state);
 }
 
-function finishDay(state, dayId) {
-  const opened = ensure(state, dayId);
+function finishDay(state, dayId, planId = "bulk-pro") {
+  const opened = ensure(state, dayId, planId);
   return appReducer(opened, { type: actions.FINISH_DAY, payload: {
-    planId: "bulk-pro", expectedCycle: cycle(opened), dayId, finishedAt: finishTime(dayId),
+    planId, expectedCycle: cycle(opened, planId), dayId, finishedAt: finishTime(dayId),
   } });
 }
 
@@ -543,7 +547,7 @@ test("Cluster same checks the displayed KG against the addressed row at dispatch
   assert.deepEqual(row(state, secondCluster).methodLog.phases[burst].assistance, { mode: "same", kg: "32.5" });
 
   const displayed = payload(state, assistance("same", "25"), cluster);
-  state = appReducer(freeze(state), { type: actions.UPDATE_EXERCISE_SET_FIELD,
+  state = edit(freeze(state), { type: actions.UPDATE_EXERCISE_SET_FIELD,
     payload: { ...cluster, field: "weight", value: "0" } });
   reject(state, displayed);
   assert.equal(row(state, cluster).methodLog, saved);
@@ -707,8 +711,8 @@ test("Cluster evidence survives V2 reload alongside pilot and Core data without 
   state = update(state, execution(), incline);
   assert.ok(row(state, incline).methodLog);
   const coreBlock = getCoreBlock(getDay(cluster.planId, cluster.dayId).coreBlockId);
-  const ensureCore = (state) => appReducer(state, { type: actions.ENSURE_CORE_BLOCK_LOG, payload: {
-    planId: cluster.planId, dayId: cluster.dayId, coreBlock, coreExercises: getCoreExercises(coreBlock.exerciseIds),
+  const ensureCore = (state) => edit(state, { type: actions.ENSURE_CORE_BLOCK_LOG, payload: {
+    planId: cluster.planId, dayId: cluster.dayId, coreBlockId: coreBlock.id,
   } });
   state = ensureCore(state);
   const firstCoreRow = (state) => cycle(state).dayLogs.d5.coreBlockLog.coreExerciseLogs[coreBlock.exerciseIds[0]].sets[0];
@@ -1130,8 +1134,7 @@ const preacherLog = (reps, execution = "performed") => ({
 });
 
 function preacherWorkout() {
-  const state = start();
-  cycle(state).currentDayId = "d6";
+  const state = advanceTo(start(), "d6");
   assert.deepEqual(cycle(state).methodBindings.exercises[preacher.exerciseId], preacherBinding);
   return ensure(state, "d6");
 }
@@ -1176,9 +1179,7 @@ test("real cycle start has the exact Preacher and Push-up references and keeps C
 });
 
 test("the real reducer writes only Preacher method evidence and deduplicates ineffective actions", () => {
-  const before = preacherWorkout();
-  const currentDay = cycle(before).dayLogs.d6;
-  currentDay.finishedAt = "day-finished";
+  const before = finishDay(preacherWorkout(), "d6");
   row(before, preacher).weight = "25";
   const original = structuredClone(before);
   freeze(before);
@@ -1389,16 +1390,16 @@ test("actual Push-up reducer preserves raw weight and workout evidence across le
   row(initial, pushUp).weight = rawWeight;
   const previous = freeze(initial);
   for (const value of ["", "0", "35", rawWeight, null]) {
-    assert.equal(appReducer(previous, baseAction("weight", value)), previous);
+    assert.equal(edit(previous, baseAction("weight", value)), previous);
   }
-  assert.equal(appReducer(previous, baseAction("weight", "0", { ...pushUp, setIndex: 2, loadKind: "external" })), previous);
+  assert.equal(edit(previous, baseAction("weight", "0", { ...pushUp, setIndex: 2, loadKind: "external" })), previous);
   assert.equal(getBodyweightRow({ ...pushUp, cycle: cycle(previous) }).weight, rawWeight);
 
-  let state = appReducer(previous, baseAction("reps", "12"));
-  state = appReducer(state, baseAction("rir", "1"));
+  let state = edit(previous, baseAction("reps", "12"));
+  state = edit(state, baseAction("rir", "1"));
   assert.deepEqual(row(state, pushUp), { setIndex: 1, weight: rawWeight, reps: "12", rir: "1", isDone: false });
-  const toggle = { type: actions.TOGGLE_EXERCISE_SET_DONE, payload: pushUp };
-  state = appReducer(state, toggle);
+  const toggle = { type: actions.SET_EXERCISE_SET_DONE, payload: { ...pushUp, isDone: true } };
+  state = edit(state, toggle);
   const summary = (s) => getSummary({ cycle: cycle(s), dayDetailsList: getDays(pushUp.planId) });
   const progress = (s) => getProgress(cycle(s).dayLogs.d5, getDay(pushUp.planId, "d5").exerciseIds);
   const confirmed = freeze(update(freeze(state), execution("performed", knee), pushUp));
@@ -1416,7 +1417,7 @@ test("actual Push-up reducer preserves raw weight and workout evidence across le
   const zero = update(confirmed, metric("0", knee), pushUp);
   const skipped = update(zero, choice("skip"), pushUp);
   assert.deepEqual(update(skipped, choice("record"), pushUp), zero);
-  assert.equal(row(appReducer(zero, toggle), pushUp).weight, rawWeight);
+  assert.equal(row(edit(zero, { ...toggle, payload: { ...toggle.payload, isDone: false } }), pushUp).weight, rawWeight);
   const finished = finishDay(zero, "d5");
   const edited = update(finished, metric("5", knee), pushUp);
   assert.equal(cycle(edited).dayLogs.d5.finishedAt, finishTime("d5"));
@@ -1455,13 +1456,13 @@ test("guarded Push-up actions reject upcoming, stale, unbound, opaque and malfor
   }
   const legacy = structuredClone(state);
   delete cycle(legacy).methodBindings;
-  assert.equal(row(appReducer(legacy, baseAction("weight", "75")), pushUp).weight, "75");
+  assert.equal(row(edit(legacy, baseAction("weight", "75")), pushUp).weight, "75");
   const opaque = structuredClone(state);
   cycle(opaque).methodBindings.exercises[pushUp.exerciseId].revision = 99;
-  assert.equal(row(appReducer(opaque, baseAction("weight", "80")), pushUp).weight, "80");
+  assert.equal(row(edit(opaque, baseAction("weight", "80")), pushUp).weight, "80");
   const cut = workout({ planId: "cut-pro", dayId: "d5", exerciseId: "push-up", setIndex: 1 });
   const cutPushUp = { ...pushUp, planId: "cut-pro", exerciseId: "push-up" };
-  assert.equal(row(appReducer(cut, baseAction("weight", "25", cutPushUp)), cutPushUp).weight, "25");
+  assert.equal(row(edit(cut, baseAction("weight", "25", cutPushUp)), cutPushUp).weight, "25");
 });
 
 test("Push-up lazy rows and previous-values indicator use only compatible Done reps and RIR", () => {
@@ -1560,7 +1561,7 @@ test("Finish Day exempts only the real bound Push-up row and still warns about r
   const state = pushUpWorkout();
   const coreBlock = getCoreBlock(getDay(pushUp.planId, pushUp.dayId).coreBlockId);
   const coreExercises = getCoreExercises(coreBlock.exerciseIds);
-  const coreState = appReducer(state, { type: actions.ENSURE_CORE_BLOCK_LOG, payload: { ...pushUp, coreBlock, coreExercises } });
+  const coreState = edit(state, { type: actions.ENSURE_CORE_BLOCK_LOG, payload: { ...pushUp, coreBlockId: coreBlock.id } });
   const core = coreExercises.find((exercise) => exercise.tracksLoad);
   const day = cycle(coreState).dayLogs.d5;
   day.coreBlockLog.coreExerciseLogs[core.id].sets[0].isDone = true;
@@ -1698,9 +1699,14 @@ createRoot(document.getElementById('root')).render(React.createElement(React.Str
       const v2 = JSON.stringify(WORKOUT_STORAGE_KEYS.v2);
       const reset = JSON.stringify(WORKOUT_STORAGE_KEYS.reset);
       const target = "window.__methodRuntime.state.progressByPlan['bulk-pro'].cycles[1].dayLogs.d1.mainExerciseLogs['incline-db-press'].sets[2]";
-      const dispatch = (change) => evaluate(`window.__methodRuntime.dispatch(${JSON.stringify({
+      const dispatchAddressed = (action) => evaluate(`(() => {
+        const action = ${JSON.stringify(action)};
+        action.payload.workoutSession = window.__methodRuntime.workoutSession;
+        window.__methodRuntime.dispatch(action);
+      })()`);
+      const dispatch = (change) => dispatchAddressed({
         type: actions.UPDATE_EXERCISE_METHOD, payload: payload(workout(), change),
-      })})`);
+      });
       const settled = () => evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
       await call("Page.navigate", { url: `${origin}/__method-runtime` });
       await wait("Boolean(window.__methodRuntime)");
@@ -1766,7 +1772,7 @@ createRoot(document.getElementById('root')).render(React.createElement(React.Str
         await evaluate(`localStorage.setItem(${v2}, ${JSON.stringify(raw)})`);
         await call("Page.reload");
         await wait("window.__methodRuntime?.persistence.mode === 'ready'");
-        const sendChange = (change) => evaluate(`window.__methodRuntime.dispatch(${JSON.stringify(dropAction(state, change))})`);
+        const sendChange = (change) => dispatchAddressed(dropAction(state, change));
         const stored = () => evaluate(`localStorage.getItem(${v2})`);
         const logPath = "progressByPlan['bulk-pro']?.cycles[1]?.dayLogs.d3?.mainExerciseLogs['leg-extension']?.sets[2]?.methodLog";
         const dropLog = `window.__methodRuntime?.state.${logPath}`;
@@ -1804,9 +1810,9 @@ createRoot(document.getElementById('root')).render(React.createElement(React.Str
         row(state, preacher).isDone = true;
         const raw = JSON.stringify({ version: 2, savedAt: "preacher-test-seed", state });
         const stored = () => evaluate(`localStorage.getItem(${v2})`);
-        const sendChange = (change) => evaluate(`window.__methodRuntime.dispatch(${JSON.stringify({
+        const sendChange = (change) => dispatchAddressed({
           type: actions.UPDATE_EXERCISE_METHOD, payload: payload(state, change, preacher),
-        })})`);
+        });
         const rowPath = "progressByPlan['bulk-pro'].cycles[1].dayLogs.d6.mainExerciseLogs['preacher-curl-mechanical'].sets[0]";
         const storedRow = async () => row(JSON.parse(await stored()).state, preacher);
         await evaluate(`localStorage.setItem(${v2}, ${JSON.stringify(raw)}); delete window.__methodRuntime`);
@@ -1843,7 +1849,9 @@ createRoot(document.getElementById('root')).render(React.createElement(React.Str
         row(state, pushUp).weight = rawWeight;
         const raw = JSON.stringify({ version: 2, savedAt: "push-up-test-seed", state });
         const stored = () => evaluate(`localStorage.getItem(${v2})`);
-        const sendAction = (action) => evaluate(`window.__methodRuntime.dispatch(${JSON.stringify(action)})`);
+        const sendAction = (action) => dispatchAddressed({ ...action, payload: {
+          ...fixtureWorkoutAddress(state, pushUp.planId), ...action.payload,
+        } });
         const method = (change) => ({ type: actions.UPDATE_EXERCISE_METHOD, payload: payload(state, change, pushUp) });
         const rowPath = "progressByPlan['bulk-pro'].cycles[1].dayLogs.d5.mainExerciseLogs['push-up-mechanical-dropset'].sets[0]";
         const readRow = () => evaluate(`window.__methodRuntime.state.${rowPath}`);
@@ -1858,7 +1866,7 @@ createRoot(document.getElementById('root')).render(React.createElement(React.Str
 
         await sendAction(baseAction("reps", "12"));
         await sendAction(baseAction("rir", "1"));
-        await sendAction({ type: actions.TOGGLE_EXERCISE_SET_DONE, payload: pushUp });
+        await sendAction({ type: actions.SET_EXERCISE_SET_DONE, payload: { ...pushUp, isDone: true } });
         await sendAction(method(execution("performed", knee)));
         await wait(`JSON.parse(localStorage.getItem(${v2})).state.${rowPath}.methodLog?.phases['knee-push-up'].execution === 'performed'`);
         assert.deepEqual(row(JSON.parse(await stored()).state, pushUp).methodLog, pushUpLog(""));
@@ -1880,6 +1888,89 @@ createRoot(document.getElementById('root')).render(React.createElement(React.Str
         await wait(`window.__methodRuntime?.state.${rowPath}.methodLog?.phases['knee-push-up'].reps === '0'`);
         assert.deepEqual(await readRow(), expected);
         assert.deepEqual(await evaluate("window.__methodWrites"), []);
+      });
+      await t.test("Main/Core provider rejects same-session no-ops and stale addresses after reset and reload", async () => {
+        const planId = "bulk-pro", dayId = "d2", coreBlockId = "core-a";
+        const state = ensure(finishDay(workout(), "d1"), dayId);
+        const seeded = edit(state, { type: actions.ENSURE_CORE_BLOCK_LOG, payload: { planId, dayId, coreBlockId } });
+        const raw = (data) => JSON.stringify({ version: 2, savedAt: "authority-fixture", state: data });
+        await evaluate(`localStorage.setItem(${v2}, ${JSON.stringify(raw(seeded))}); delete window.__methodRuntime`);
+        await call("Page.reload");
+        await wait("window.__methodRuntime?.persistence.mode === 'ready'");
+        await evaluate(`(() => {
+          const ctx = window.__methodRuntime;
+          const planId = 'bulk-pro';
+          const cycle = ctx.state.progressByPlan[planId].cycles[1];
+          const address = {planId, cycleNumber: 1, cycleStartedAt: cycle.startedAt, workoutSession: ctx.workoutSession};
+          window.__oldAddress = address;
+          window.__authorityActions = [
+            {type:'SET_EXERCISE_SET_DONE',payload:{...address,dayId:'d1',exerciseId:'incline-db-press',setIndex:1,isDone:true}},
+            {type:'UPDATE_CORE_SET_FIELD',payload:{...address,dayId:'d2',coreBlockId:'core-a',coreExerciseId:'hanging-leg-raise-strict',setIndex:1,field:'rir',value:'0'}},
+          ];
+          for (const action of window.__authorityActions) ctx.dispatch(action);
+        })()`);
+        await wait(`(() => {
+          const logs = JSON.parse(localStorage.getItem(${v2})).state.progressByPlan['bulk-pro'].cycles[1].dayLogs;
+          return logs.d1.mainExerciseLogs['incline-db-press'].sets[0].isDone &&
+            logs.d2.coreBlockLog.coreExerciseLogs['hanging-leg-raise-strict'].sets[0].rir === '0';
+        })()`);
+        const assertNoWrites = async (actionsExpression) => {
+          const bytes = await evaluate(`localStorage.getItem(${v2})`);
+          await evaluate(`(() => {
+            window.__authorityState = window.__methodRuntime.state;
+            window.__methodWrites.length = 0;
+            for (const action of ${actionsExpression}) window.__methodRuntime.dispatch(action);
+          })()`);
+          await settled();
+          assert.equal(await evaluate("window.__authorityState === window.__methodRuntime.state"), true);
+          assert.equal(await evaluate(`localStorage.getItem(${v2})`), bytes);
+          assert.deepEqual(await evaluate("window.__methodWrites"), []);
+        };
+        await assertNoWrites("window.__authorityActions");
+        await evaluate("window.__methodRuntime.resetProgress()");
+        await wait("window.__methodRuntime.workoutSession !== window.__oldAddress.workoutSession && !window.__methodRuntime.state.progressByPlan['bulk-pro']");
+        await evaluate(`window.__methodRuntime.dispatch({type:'START_PLAN_CYCLE',payload:{
+          planId:'bulk-pro',expectedCycle:null,startedAt:window.__oldAddress.cycleStartedAt,
+        }})`);
+        await wait("window.__methodRuntime.state.progressByPlan['bulk-pro']?.cycles[1].dayLogs != null");
+        await evaluate(`window.__methodRuntime.dispatch({type:'ENSURE_DAY_LOG',payload:{
+          ...window.__oldAddress,workoutSession:window.__methodRuntime.workoutSession,dayId:'d1',
+        }})`);
+        await wait(`JSON.parse(localStorage.getItem(${v2})).state.progressByPlan['bulk-pro']?.cycles[1].dayLogs.d1 != null`);
+        await evaluate(`(() => {
+          const ctx = window.__methodRuntime;
+          const expectedCycle = ctx.state.progressByPlan['bulk-pro'].cycles[1];
+          const nextDay = {...window.__oldAddress,workoutSession:ctx.workoutSession,dayId:'d2'};
+          ctx.dispatch({type:'FINISH_DAY',payload:{
+            planId:'bulk-pro',dayId:'d1',expectedCycle,finishedAt:'2026-12-01T11:00:00Z',
+          }});
+          ctx.dispatch({type:'ENSURE_DAY_LOG',payload:nextDay});
+          ctx.dispatch({type:'ENSURE_CORE_BLOCK_LOG',payload:{...nextDay,coreBlockId:'core-a'}});
+        })()`);
+        await wait(`JSON.parse(localStorage.getItem(${v2})).state.progressByPlan['bulk-pro']?.cycles[1].dayLogs.d2?.coreBlockLog != null`);
+        await assertNoWrites("window.__authorityActions");
+
+        const legacy = structuredClone(seeded);
+        cycle(legacy).startedAt = null;
+        delete cycle(legacy).methodBindings;
+        await evaluate(`localStorage.setItem(${v2}, ${JSON.stringify(raw(legacy))}); window.__methodRuntime.reloadProgress()`);
+        await wait("window.__methodRuntime.state.progressByPlan['bulk-pro'].cycles[1].startedAt === null");
+        await evaluate(`(() => {
+          const ctx = window.__methodRuntime;
+          window.__legacySession = ctx.workoutSession;
+          window.__legacyActions = window.__authorityActions.map(({type,payload}) => ({
+            type,payload:{...payload,cycleStartedAt:null,workoutSession:ctx.workoutSession},
+          }));
+          for (const action of window.__legacyActions) ctx.dispatch(action);
+        })()`);
+        await wait(`(() => {
+          const logs = JSON.parse(localStorage.getItem(${v2})).state.progressByPlan['bulk-pro'].cycles[1].dayLogs;
+          return logs.d1.mainExerciseLogs['incline-db-press'].sets[0].isDone &&
+            logs.d2.coreBlockLog.coreExerciseLogs['hanging-leg-raise-strict'].sets[0].rir === '0';
+        })()`);
+        await evaluate(`localStorage.setItem(${v2}, ${JSON.stringify(raw(legacy))}); window.__methodRuntime.reloadProgress()`);
+        await wait("window.__methodRuntime.workoutSession !== window.__legacySession");
+        await assertNoWrites("window.__legacyActions");
       });
       assert.deepEqual(exceptions, []);
       await send("Browser.close");
