@@ -10,7 +10,8 @@ function formatTargetRir(targetRir) {
   return targetRir.replace("≈", "").trim();
 }
 
-function getStateLabel({ isNext, isComplete, isPartial, isClosed }) {
+function getStateLabel({ status, isNext, isComplete, isPartial, isClosed }) {
+  if (status === "unavailable") return "Unavailable";
   if (isComplete) {
     return "Complete";
   }
@@ -52,7 +53,7 @@ export default function ExerciseListCard({
   const targetRir = formatTargetRir(exercise.details?.targetRir);
   const isComplete = status === "complete";
   const isPartial = status === "partial";
-  const stateLabel = getStateLabel({ isNext, isComplete, isPartial, isClosed });
+  const stateLabel = getStateLabel({ status, isNext, isComplete, isPartial, isClosed });
 
   return (
     <Link

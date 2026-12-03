@@ -7,19 +7,22 @@ import { useAppState } from "../state/useAppState";
 import AppShell from "../components/layout/AppShell";
 import BackControl from "../components/common/BackControl";
 import GuardState from "../components/common/GuardState";
+import WorkoutRecordNotice from "../components/common/WorkoutRecordNotice";
 import { getPlanById } from "../data/plans";
 import { getDayDetails } from "../data/dayDetails";
-import { getCoreExercisesByIds } from "../data/core";
 import CoreWorkflowCard from "../components/core/CoreWorkflowCard";
 import { sanitizeCoreSetInputValue } from "../utils/runtime/coreInputHelpers";
-import { getCurrentLifecycleCycle } from "../utils/runtime/cycleStatusHelpers";
+import { getCurrentLifecycleCycle, hasKnownCurrentDay } from "../utils/runtime/cycleStatusHelpers";
 import {
-  canCloseCoreBlock, canWorkOnDay, getAssignedCoreBlock, getCoreExerciseTarget,
-  getOwnedCoreLog, getWorkoutAddress, getWorkoutDay,
+  canCloseCoreBlock, canWorkOnDay, getAssignedCoreBlock, getWorkoutAddress, getWorkoutDay,
 } from "../utils/runtime/workoutContext";
 import { getCoreBlockStatus } from "../utils/runtime/coreStatusHelpers";
+import { getCoreBlockEvidence } from "../utils/runtime/workoutProgressHelpers";
 
-function getCorePageState({ dayMode, coreBlockLog }) {
+function getCorePageState({ dayMode, core }) {
+  if (core.unavailable || dayMode === "inactive") {
+    return { label: core.unavailable ? "Unavailable" : "Read-only workout", className: "text-[#AAB2BA]" };
+  }
   if (dayMode === "upcoming") {
     return {
       label: "Preview",
@@ -34,9 +37,9 @@ function getCorePageState({ dayMode, coreBlockLog }) {
     };
   }
 
-  const coreStatus = getCoreBlockStatus(coreBlockLog);
+  const coreStatus = getCoreBlockStatus(core);
 
-  if (coreBlockLog?.closedAt) {
+  if (core.log?.closedAt) {
     if (coreStatus === "complete") {
       return {
         label: "Complete",
@@ -95,13 +98,13 @@ export default function CorePage() {
   const dayDetails = getDayDetails(planId, dayId);
   const coreBlock = getAssignedCoreBlock(dayDetails, coreId);
 
-  const coreExercises = getCoreExercisesByIds(coreBlock?.exerciseIds);
-
   const planProgress = state.progressByPlan[planId];
   const currentCycleNumber = planProgress?.currentCycleNumber;
   const currentCycle = getCurrentLifecycleCycle(plan, planProgress);
   const { dayLog, dayMode } = getWorkoutDay(plan, currentCycle, dayId);
-  const coreBlockLog = getOwnedCoreLog(dayLog, coreBlock);
+  const core = getCoreBlockEvidence(dayDetails, dayMode === "upcoming" ? undefined : dayLog);
+  const coreBlockLog = core.log;
+  const currentDayUnavailable = currentCycle && !hasKnownCurrentDay(plan, currentCycle);
   const canWork = !isWorkoutBlocked && canWorkOnDay(dayMode) && Boolean(coreBlock);
   const isReadOnly = !canWork || !coreBlockLog;
   const canCloseBlock = canCloseCoreBlock(coreBlock, coreBlockLog);
@@ -116,7 +119,7 @@ export default function CorePage() {
   }, [dispatch, planId, dayId, coreId, canWork, dayLog, currentCycle, workoutSession]);
 
   function canEditExercise(coreExerciseId) {
-    return !isReadOnly && Boolean(getCoreExerciseTarget(coreBlock, coreBlockLog, coreExerciseId));
+    return !isReadOnly && core.exercises.some((record) => record?.exercise.id === coreExerciseId && record.ready);
   }
 
   function handleToggleCoreSetDone(coreExerciseId, setNumber, isDone) {
@@ -209,10 +212,7 @@ export default function CorePage() {
     );
   }
 
-  const corePageState = getCorePageState({
-    dayMode,
-    coreBlockLog,
-  });
+  const corePageState = getCorePageState({ dayMode, core });
 
   return (
     <AppShell>
@@ -246,20 +246,24 @@ export default function CorePage() {
           </div>
         </header>
 
-        {!canWork ? (
+        {currentDayUnavailable || core.unavailable ? (
+          <WorkoutRecordNotice currentDayUnavailable={currentDayUnavailable} />
+        ) : null}
+
+        {!canWork && !currentDayUnavailable && !core.unavailable ? (
           <section className="border-y border-[#2A3138] py-4">
             <p className="text-[0.68rem] font-semibold uppercase tracking-[0.14em] text-[#A7A2D8]">{t("Read-only preview")}</p>
-            <p className="mt-2 text-sm leading-6 text-[#AAB2BA]">{t("Review the block structure now. Logging and Done controls unlock when this day becomes current.")}</p>
+            {dayMode === "upcoming" ? (
+              <p className="mt-2 text-sm leading-6 text-[#AAB2BA]">{t("Review the block structure now. Logging and Done controls unlock when this day becomes current.")}</p>
+            ) : null}
           </section>
         ) : null}
 
         <CoreWorkflowCard
           coreBlock={coreBlock}
-          exercises={coreExercises}
-          coreBlockLog={coreBlockLog}
+          core={core}
           dayMode={dayMode}
           isReadOnly={isReadOnly}
-          canEditExercise={canEditExercise}
           canCloseBlock={canCloseBlock}
           key={JSON.stringify([workoutSession, planId, currentCycleNumber, dayId, coreId])}
           onToggleCoreSetDone={handleToggleCoreSetDone}

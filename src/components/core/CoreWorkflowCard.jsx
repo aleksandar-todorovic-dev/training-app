@@ -1,3 +1,4 @@
+import { countPerformedSets, getExerciseStatus } from "../../utils/runtime/exerciseStatusHelpers";
 import { useTranslation } from "../../i18n/useTranslation";
 import { ArrowRight, ChevronDown, ShieldCheck } from "lucide-react";
 import { useId, useState } from "react";
@@ -7,7 +8,6 @@ import CoreSetRow from "./CoreSetRow";
 import { revealPanelVariants } from "../../styles/motion";
 import {
   getCoreBlockStatus,
-  getCoreExerciseStatus,
 } from "../../utils/runtime/coreStatusHelpers";
 
 const MotionDiv = motion.div;
@@ -93,8 +93,8 @@ function SummaryMetric({ label, value }) {
   );
 }
 
-function getExerciseState(coreExerciseLog) {
-  const status = getCoreExerciseStatus(coreExerciseLog);
+function getExerciseState(record) {
+  const status = getExerciseStatus(record);
 
   if (status === "complete") {
     return {
@@ -142,7 +142,8 @@ function CoreExerciseSection({
   exercise,
   exerciseNumber,
   rows,
-  coreExerciseLog,
+  record,
+  recordUnavailable,
   isReadOnly,
   showDoneControls,
   valueLabel,
@@ -154,7 +155,7 @@ function CoreExerciseSection({
   const setSummary = getCoreSetSummary(exercise, tracksLoad);
   const tempo = cleanSummaryValue(exercise.details?.tempo);
   const rest = cleanSummaryValue(exercise.details?.rest);
-  const exerciseState = getExerciseState(coreExerciseLog);
+  const exerciseState = getExerciseState(record);
   const completedSetCount = rows.filter((row) => row.isDone).length;
 
   return (
@@ -179,7 +180,7 @@ function CoreExerciseSection({
           <span
             className={`pt-1 text-xs font-semibold ${exerciseState.className}`}
           >
-            {t(isReadOnly ? "Preview" : exerciseState.label)}
+            {t(recordUnavailable ? "Unavailable" : isReadOnly ? "Preview" : exerciseState.label)}
           </span>
         </div>
 
@@ -274,11 +275,9 @@ function CoreExerciseSection({
  */
 export default function CoreWorkflowCard({
   coreBlock,
-  exercises = [],
+  core,
   isReadOnly = false,
   dayMode = "inactive",
-  coreBlockLog,
-  canEditExercise,
   canCloseBlock = true,
   onToggleCoreSetDone,
   onUpdateCoreSetField,
@@ -297,23 +296,13 @@ export default function CoreWorkflowCard({
     Boolean(coreBlock.note) ||
     coreBlock.details?.notes?.length > 0;
 
+  const exercises = core.exercises.filter(Boolean);
   const isSavedLog = dayMode === "finished";
-  const isClosedLog = Boolean(coreBlockLog?.closedAt);
-  const finishButtonLabel =
-    isSavedLog || isClosedLog ? "Return to day" : "Finish core block";
-
-  const totalSetCount = exercises.reduce(
-    (total, exercise) => total + (exercise.setCount ?? 0),
-    0,
-  );
-  const completedSetCount = Object.values(
-    coreBlockLog?.coreExerciseLogs ?? {},
-  ).reduce(
-    (total, exerciseLog) =>
-      total + (exerciseLog.sets?.filter((set) => set.isDone).length ?? 0),
-    0,
-  );
-  const coreBlockStatus = getCoreBlockStatus(coreBlockLog);
+  const isClosedLog = Boolean(core.log?.closedAt);
+  const finishButtonLabel = isSavedLog || isClosedLog ? "Return to day" : "Finish core block";
+  const totalSetCount = exercises.reduce((total, { exercise }) => total + exercise.setCount, 0);
+  const completedSetCount = exercises.reduce((total, record) => total + countPerformedSets(record), 0);
+  const coreBlockStatus = getCoreBlockStatus(core);
 
   return (
     <div className="space-y-5">
@@ -331,7 +320,7 @@ export default function CoreWorkflowCard({
           </div>
         </div>
 
-        {isSavedLog ? (
+        {isSavedLog && !isReadOnly && !core.unavailable ? (
           <div className="mt-4 border-y border-[#2A3138] py-3">
             <p className="text-xs font-semibold text-[#79C89A]">{t("Saved day log")}</p>
             <p className="mt-1 text-sm leading-5 text-[#AAB2BA]">{t("Review or adjust the values already stored for this block.")}</p>
@@ -364,7 +353,7 @@ export default function CoreWorkflowCard({
                   : "text-[#AAB2BA]"
             }`}
           >
-            {t(isReadOnly
+            {t(!core.log || (isReadOnly && !core.unavailable)
               ? t("{count} prescribed sets", { count: totalSetCount })
               : t("{value0}/{value1} performed", { value0: completedSetCount, value1: totalSetCount }))}
           </span>
@@ -386,20 +375,19 @@ export default function CoreWorkflowCard({
         </div>
 
         <div className="space-y-5">
-          {exercises.map((exercise, exerciseIndex) => {
-            const coreExerciseLog =
-              coreBlockLog?.coreExerciseLogs?.[exercise.id] ?? null;
+          {exercises.map((record, exerciseIndex) => {
+            const { exercise } = record;
             const staticRows = buildStaticRows(exercise);
-            const exerciseReadOnly = isReadOnly || (canEditExercise && !canEditExercise(exercise.id));
-            const rows = Array.isArray(coreExerciseLog?.sets)
-              ? coreExerciseLog.sets.filter(Boolean).map((set, index) => ({
-                setNumber: set.setIndex,
-                target: staticRows[index]?.target ?? "—",
-                load: set.load,
-                logged: exercise.logType === "time" ? set.time : set.reps,
-                effort: set.rir,
-                isDone: set.isDone,
-              })) : staticRows;
+            const recordUnavailable = core.unavailable && !record.ready;
+            const exerciseReadOnly = isReadOnly || !record.ready;
+            const rows = core.log ? record.rows.map((set) => ({
+              setNumber: set.setIndex,
+              target: staticRows[set.setIndex - 1]?.target ?? "—",
+              load: set.load,
+              logged: exercise.logType === "time" ? set.time : set.reps,
+              effort: set.rir,
+              isDone: set.isDone,
+            })) : staticRows;
 
             return (
               <CoreExerciseSection
@@ -407,7 +395,8 @@ export default function CoreWorkflowCard({
                 exercise={exercise}
                 exerciseNumber={exerciseIndex + 1}
                 rows={rows}
-                coreExerciseLog={coreExerciseLog}
+                record={record}
+                recordUnavailable={recordUnavailable}
                 isReadOnly={exerciseReadOnly}
                 showDoneControls={!exerciseReadOnly}
                 valueLabel={getCoreValueLabel(exercise)}

@@ -3,7 +3,7 @@ import { appInitialState } from "./appInitialState";
 import { buildInitialDayLog } from "../utils/runtime/dayLogHelpers";
 import { buildInitialCoreBlockLog } from "../utils/runtime/coreLogHelpers";
 import {
-  canFinishTrainingDay, getCurrentLifecycleCycle, getStartableCycleNumber, isNewLifecycleTimestamp,
+  getCurrentLifecycleCycle, getStartableCycleNumber, isNewLifecycleTimestamp,
 } from "../utils/runtime/cycleStatusHelpers";
 import { buildCycleMethodBindings } from "../utils/runtime/advancedMethodContextHelpers.js";
 import { getApplicableSetIndexes, transitionMethodLog } from "../utils/runtime/advancedMethodHelpers.js";
@@ -12,7 +12,7 @@ import {
   isMechanicalMethodType, normalizeAssistanceKg, validateMethodLog,
 } from "../utils/runtime/advancedMethodValidation.js";
 import {
-  canCloseCoreBlock, canWorkOnDay, getAssignedCoreBlock, getCoreExerciseTarget, getMainExerciseTarget,
+  canCloseCoreBlock, canFinishTrainingDay, canWorkOnDay, getAssignedCoreBlock, getCoreExerciseTarget, getMainExerciseTarget,
   getOwnedCoreLog, getWorkoutDay, hasWorkoutAddress, isCoreFieldApplicable,
 } from "../utils/runtime/workoutContext.js";
 import { sanitizeSetInputValue } from "../utils/runtime/setInputHelpers.js";

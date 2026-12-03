@@ -8,7 +8,7 @@ import { getApplicableSetIndexes } from "../src/utils/runtime/advancedMethodHelp
 import { inspectStoredAppState, migrateV1ToV2 } from "../src/storage/appStateMigration.js";
 
 let vite, build, resolve, appReducer, actions, initialState, buildRows;
-let getPlan, getExercises, getDays, getDay, getCoreBlock, getProgress;
+let getPlan, getExercises, getDays, getDay, getCoreBlock, getProgress, getEvidence;
 before(async () => {
   vite = await createServer({ root: fileURLToPath(new URL("../", import.meta.url)),
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },
@@ -20,7 +20,7 @@ before(async () => {
     { buildInitialSetRows: buildRows }, { getPlanById: getPlan },
     { getExercisesByPlanId: getExercises }, { getDayDetailsByPlanId: getDays, getDayDetails: getDay },
     { getCoreBlockById: getCoreBlock },
-    { getWorkoutProgress: getProgress },
+    { getWorkoutProgress: getProgress, getWorkoutEvidence: getEvidence },
   ] = await Promise.all([
     "utils/runtime/advancedMethodContextHelpers.js", "state/appReducer.js", "state/appActions.js",
     "state/appInitialState.js", "utils/runtime/exerciseLogHelpers.js", "data/plans/index.js",
@@ -494,7 +494,7 @@ test("main/Core progress, closure and field-by-field legacy carry-over remain in
   const coreLog = cycle(state).dayLogs.d2.coreBlockLog;
   const coreSet = Object.values(coreLog.coreExerciseLogs)[0].sets[0];
   coreSet.isDone = true; coreSet.rir = "2";
-  const progress = getProgress(cycle(state).dayLogs.d2, getDay("bulk-pro", "d2").exerciseIds);
+  const progress = getProgress(getEvidence(cycle(state), getDay("bulk-pro", "d2"), cycle(state).dayLogs.d2));
   assert.equal(progress.performedCoreSetCount, 1); assert.equal(progress.performedMainSetCount, 0);
   state = complete(state);
   const first = freeze(cycle(state));

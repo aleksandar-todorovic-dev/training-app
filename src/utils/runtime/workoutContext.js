@@ -3,7 +3,7 @@ import { getExerciseById } from "../../data/exercises/index.js";
 import { getCoreBlockById, getCoreExerciseById } from "../../data/core/index.js";
 import { resolveCycleMethodBinding } from "./advancedMethodContextHelpers.js";
 import { getDayMode } from "./dayModeHelpers.js";
-import { isCompletedTrainingCycle } from "./cycleStatusHelpers.js";
+import { areAllTrainingDaysFinished, isCompletedTrainingCycle } from "./cycleStatusHelpers.js";
 
 export function getWorkoutDay(plan, cycle, dayId) {
   const dayDetails = plan ? getDayDetails(plan.id, dayId) : null;
@@ -31,29 +31,57 @@ export function hasWorkoutAddress(payload, cycle, workoutSession) {
     payload.cycleStartedAt === cycle.startedAt);
 }
 
-function hasPrescribedRows(log, setCount) {
-  if (!Number.isSafeInteger(setCount) || setCount < 1 || !Array.isArray(log?.sets) ||
-      log.sets.length !== setCount) return false;
-  const indexes = new Set();
-  for (const row of log.sets) {
-    if (!Number.isSafeInteger(row?.setIndex) || row.setIndex < 1 || row.setIndex > setCount ||
-        typeof row.isDone !== "boolean" || indexes.has(row.setIndex)) return false;
-    indexes.add(row.setIndex);
+const MAIN_FIELDS = ["weight", "reps", "rir"];
+const CORE_FIELDS = ["load", "reps", "time", "rir"];
+
+// Keep unambiguous stored work readable, including legacy strings. The full
+// scaffold is required to edit an exercise or consider it complete.
+function readPrescribedRows(exerciseLog, setCount, fields) {
+  const stored = exerciseLog?.sets;
+  if (!Number.isSafeInteger(setCount) || setCount < 1 || !Array.isArray(stored)) {
+    return { rows: [], ready: false };
   }
-  return true;
+
+  const occurrences = new Map();
+  for (const row of stored) {
+    const index = row?.setIndex;
+    occurrences.set(index, (occurrences.get(index) ?? 0) + 1);
+  }
+  const rows = stored.filter((row) => {
+    const index = row?.setIndex;
+    return Number.isSafeInteger(index) && index >= 1 && index <= setCount &&
+      occurrences.get(index) === 1 && typeof row.isDone === "boolean" &&
+      fields.every((field) => typeof row[field] === "string");
+  });
+  return {
+    rows,
+    ready: rows.length === setCount && stored.length === setCount,
+  };
 }
 
-export function getMainExerciseTarget(cycle, dayDetails, dayLog, exerciseId) {
-  if (!dayDetails.exerciseIds.includes(exerciseId)) return null;
+function ownedLog(map, key, identity) {
+  if (!map || !Object.hasOwn(map, key)) return null;
+  const log = map[key];
+  return log?.[identity] === key ? log : null;
+}
+
+export function readMainExercise(cycle, dayDetails, dayLog, exerciseId) {
+  if (!cycle || !dayDetails?.exerciseIds.includes(exerciseId)) return null;
   const exercise = getExerciseById(cycle.planId, exerciseId);
   if (!exercise) return null;
-  const exerciseLog = dayLog?.mainExerciseLogs?.[exerciseId];
+  const exerciseLog = dayLog?.dayId === dayDetails.id
+    ? ownedLog(dayLog.mainExerciseLogs, exerciseId, "exerciseId") : null;
   const method = resolveCycleMethodBinding({
     planId: cycle.planId, cycle, dayId: dayDetails.id, exerciseId,
   });
   const setCount = method.status === "resolved" ? method.binding.setCount : exercise.setCount;
-  return exerciseLog?.exerciseId === exerciseId && hasPrescribedRows(exerciseLog, setCount)
-    ? { exerciseLog, method } : null;
+  const scaffold = readPrescribedRows(exerciseLog, setCount, MAIN_FIELDS);
+  return { exercise, exerciseLog, method, setCount, ...scaffold };
+}
+
+export function getMainExerciseTarget(cycle, dayDetails, dayLog, exerciseId) {
+  const record = readMainExercise(cycle, dayDetails, dayLog, exerciseId);
+  return record?.ready ? record : null;
 }
 
 export function getAssignedCoreBlock(dayDetails, coreId) {
@@ -65,16 +93,33 @@ export function getOwnedCoreLog(dayLog, coreBlock) {
   return coreBlock && coreLog?.coreBlockId === coreBlock.id ? coreLog : null;
 }
 
-export function getCoreExerciseTarget(coreBlock, coreLog, coreExerciseId) {
+export function readCoreExercise(coreBlock, coreLog, coreExerciseId) {
   if (!coreBlock?.exerciseIds.includes(coreExerciseId)) return null;
   const exercise = getCoreExerciseById(coreExerciseId);
-  const exerciseLog = coreLog?.coreExerciseLogs?.[coreExerciseId];
-  return exercise && exerciseLog?.coreExerciseId === coreExerciseId &&
-    hasPrescribedRows(exerciseLog, exercise.setCount) ? { exercise, exerciseLog } : null;
+  if (!exercise) return null;
+  const exerciseLog = coreLog?.coreBlockId === coreBlock.id
+    ? ownedLog(coreLog.coreExerciseLogs, coreExerciseId, "coreExerciseId") : null;
+  return { exercise, exerciseLog, ...readPrescribedRows(exerciseLog, exercise.setCount, CORE_FIELDS) };
+}
+
+export function getCoreExerciseTarget(coreBlock, coreLog, coreExerciseId) {
+  const record = readCoreExercise(coreBlock, coreLog, coreExerciseId);
+  return record?.ready ? record : null;
 }
 
 export function canCloseCoreBlock(coreBlock, coreLog) {
   return Boolean(coreLog && coreBlock.exerciseIds.every((id) => getCoreExerciseTarget(coreBlock, coreLog, id)));
+}
+
+export function canFinishTrainingDay(plan, cycle, dayId) {
+  if (!cycle || cycle.completedAt !== null || cycle.currentDayId !== dayId) return false;
+  const { dayDetails, dayLog, dayMode } = getWorkoutDay(plan, cycle, dayId);
+  if (dayMode !== "active" || !dayLog || !dayDetails.exerciseIds.length ||
+      !dayDetails.exerciseIds.every((id) => getMainExerciseTarget(cycle, dayDetails, dayLog, id))) return false;
+
+  const dayIndex = plan.dayOrder.indexOf(dayId);
+  return areAllTrainingDaysFinished(cycle.dayLogs, plan.dayOrder.slice(0, dayIndex)) &&
+    plan.dayOrder.slice(dayIndex + 1).every((id) => (cycle.dayLogs[id]?.finishedAt ?? null) === null);
 }
 
 export function isCoreFieldApplicable(exercise, field) {

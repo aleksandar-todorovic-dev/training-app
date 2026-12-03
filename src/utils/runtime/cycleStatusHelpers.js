@@ -33,6 +33,10 @@ export function getCurrentLifecycleCycle(plan, progress) {
     isRecord(cycle.dayLogs) ? cycle : null;
 }
 
+export function hasKnownCurrentDay(plan, cycle) {
+  return Boolean(cycle && plan?.dayOrder.includes(cycle.currentDayId));
+}
+
 export function isCompletedTrainingCycle(plan, cycle) {
   return Boolean(cycle && cycle.currentDayId === plan.dayOrder.at(-1) &&
     hasTimestamp(cycle.completedAt) && areAllTrainingDaysFinished(cycle.dayLogs, plan.dayOrder));
@@ -49,15 +53,4 @@ export function getStartableCycleNumber(plan, progressByPlan, expectedCycle) {
   const nextNumber = cycle.cycleNumber + 1;
   return Number.isSafeInteger(nextNumber) && !Object.hasOwn(progress.cycles, nextNumber)
     ? nextNumber : null;
-}
-
-export function canFinishTrainingDay(plan, cycle, dayId) {
-  if (!cycle || cycle.completedAt !== null || cycle.currentDayId !== dayId) return false;
-  const dayIndex = plan.dayOrder.indexOf(dayId);
-  const dayLog = cycle.dayLogs[dayId];
-  if (dayIndex < 0 || dayLog?.dayId !== dayId || dayLog.finishedAt !== null ||
-      !isRecord(dayLog.mainExerciseLogs) || Object.keys(dayLog.mainExerciseLogs).length === 0) return false;
-
-  return areAllTrainingDaysFinished(cycle.dayLogs, plan.dayOrder.slice(0, dayIndex)) &&
-    plan.dayOrder.slice(dayIndex + 1).every((id) => (cycle.dayLogs[id]?.finishedAt ?? null) === null);
 }

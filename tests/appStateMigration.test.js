@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { inspectStoredAppState, migrateV1ToV2, selectStoredAppState } from "../src/storage/appStateMigration.js";
 import { appInitialState } from "../src/state/appInitialState.js";
-import { getWorkoutProgress } from "../src/utils/runtime/workoutProgressHelpers.js";
 import { areAllTrainingDaysFinished } from "../src/utils/runtime/cycleStatusHelpers.js";
 import { advancedMethodDefinitions } from "../src/data/advancedMethods/definitions.js";
 
@@ -144,14 +143,13 @@ test("migration preserves main/Core counts, closed partial work and cycle lifecy
         [before.startedAt, before.completedAt, before.currentDayId]);
       for (const [id, beforeDay] of Object.entries(before.dayLogs)) {
         const afterDay = after.dayLogs[id];
-        const ids = Object.keys(beforeDay.mainExerciseLogs);
-        assert.deepEqual(getWorkoutProgress(afterDay, ids), getWorkoutProgress(beforeDay, ids));
         assert.deepEqual(afterDay, beforeDay);
       }
     }
-    assert.deepEqual(getWorkoutProgress(candidate.state.progressByPlan[planId].cycles[2].dayLogs.d1, ["incline-db-press"]), {
-      totalExerciseCount: 1, completedExerciseCount: 0, performedMainSetCount: 1, performedCoreSetCount: 1,
-    });
+    const afterDay = candidate.state.progressByPlan[planId].cycles[2].dayLogs.d1;
+    assert.deepEqual(afterDay.mainExerciseLogs["incline-db-press"].sets.map((row) => row.isDone), [true, false, false]);
+    assert.equal(afterDay.coreBlockLog.coreExerciseLogs["cable-crunch"].sets[0].isDone, true);
+    assert.equal(afterDay.coreBlockLog.coreExerciseLogs.plank.sets[0].isDone, false);
   }
 });
 

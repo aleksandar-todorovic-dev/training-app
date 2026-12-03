@@ -1,97 +1,60 @@
-import { getDayStatus } from "./dayStatusHelpers";
+import { getPlanById } from "../../data/plans/index.js";
+import { getBoundPushUpBodyweightRow } from "./advancedMethodHistoryHelpers.js";
+import { canWorkOnDay, getWorkoutDay, isCoreFieldApplicable } from "./workoutContext.js";
+import { getWorkoutEvidence, getWorkoutProgress } from "./workoutProgressHelpers.js";
 
-const MAIN_LOG_FIELDS = ["weight", "reps", "rir"];
-const CORE_LOG_FIELDS = ["load", "reps", "time", "rir"];
+const MAIN_FIELDS = ["weight", "reps", "rir"];
+const CORE_FIELDS = ["load", "reps", "time", "rir"];
 
-function hasLoggedFieldValue(set, fields) {
-  return fields.some(
-    (field) => typeof set?.[field] === "string" && set[field].trim() !== "",
-  );
+function hasPerformedValues(record, fields) {
+  return record?.rows.some((row) => row.isDone && fields.some((field) => row[field].trim() !== "")) ?? false;
 }
 
-function hasLoggedMainExerciseValues(exerciseLog) {
-  return (
-    exerciseLog?.sets?.some(
-      (set) => set.isDone && hasLoggedFieldValue(set, MAIN_LOG_FIELDS),
-    ) ?? false
-  );
-}
-
-function hasLoggedCoreBlockValues(coreBlockLog) {
-  const coreExerciseLogs = Object.values(coreBlockLog?.coreExerciseLogs ?? {});
-
-  return coreExerciseLogs.some((coreExerciseLog) =>
-    coreExerciseLog?.sets?.some(
-      (set) => set.isDone && hasLoggedFieldValue(set, CORE_LOG_FIELDS),
-    ),
-  );
-}
-
-/**
- * Builds a minimal runtime-derived summary for a training cycle.
- *
- * Runtime note:
- * This is intentionally not an analytics layer. It only summarizes values
- * already derived from day, exercise, and core runtime logs.
- *
- * Closed days represent cycle lifecycle progress.
- * Logged work represents saved/performed values that can inform future cycles.
- */
+/** Recap counts useful performed values independently of lifecycle closure. */
 export function getCycleSummary({ cycle, dayDetailsList = [] }) {
-  const totalTrainingDaysCount = dayDetailsList.length;
+  const plan = getPlanById(cycle?.planId);
+  const summary = {
+    finishedTrainingDaysCount: 0,
+    totalTrainingDaysCount: dayDetailsList.length,
+    loggedMainExercisesCount: 0,
+    totalMainExercisesCount: 0,
+    partialDaysCount: 0,
+    loggedCoreBlocksCount: 0,
+    totalCoreBlocksCount: 0,
+    unavailableDaysCount: 0,
+  };
 
-  let finishedTrainingDaysCount = 0;
-  let loggedMainExercisesCount = 0;
-  let totalMainExercisesCount = 0;
-  let partialDaysCount = 0;
-  let loggedCoreBlocksCount = 0;
-  let totalCoreBlocksCount = 0;
+  for (const { id: dayId, exerciseIds, coreBlockId } of dayDetailsList) {
+    summary.totalMainExercisesCount += exerciseIds.length;
+    if (coreBlockId) summary.totalCoreBlocksCount += 1;
+    const { dayDetails, dayLog, dayMode } = getWorkoutDay(plan, cycle, dayId);
+    const evidence = getWorkoutEvidence(cycle, dayDetails, dayLog);
+    if (evidence.mainUnavailable || evidence.core.unavailable) summary.unavailableDaysCount += 1;
+    if (!canWorkOnDay(dayMode)) continue;
 
-  dayDetailsList.forEach((dayDetails) => {
-    const dayLog = cycle?.dayLogs?.[dayDetails.id];
-
-    if (dayLog?.finishedAt) {
-      finishedTrainingDaysCount += 1;
-    }
-
-    const requiredExerciseIds = dayDetails.exerciseIds ?? [];
-
-    totalMainExercisesCount += requiredExerciseIds.length;
-
-    // Recap wording uses "logged" because this counts useful saved work,
-    // not full exercise completion or perfect plan adherence.
-    const loggedExerciseCount = requiredExerciseIds.filter((exerciseId) => {
-      const exerciseLog = dayLog?.mainExerciseLogs?.[exerciseId];
-
-      return hasLoggedMainExerciseValues(exerciseLog);
-    }).length;
-
-    loggedMainExercisesCount += loggedExerciseCount;
-
-    const dayStatus = getDayStatus(dayLog, requiredExerciseIds);
-
-    if (dayLog?.finishedAt && dayStatus === "partial") {
-      partialDaysCount += 1;
-    }
-
-    if (dayDetails.coreBlockId) {
-      totalCoreBlocksCount += 1;
-
-      // Core recap tracks whether useful core values were logged, not whether
-      // the support block reached a complete status.
-      if (hasLoggedCoreBlockValues(dayLog?.coreBlockLog)) {
-        loggedCoreBlocksCount += 1;
+    if (dayMode === "finished") {
+      summary.finishedTrainingDaysCount += 1;
+      const progress = getWorkoutProgress(evidence);
+      if (progress.performedMainSetCount > 0 && progress.completedExerciseCount < progress.totalExerciseCount) {
+        summary.partialDaysCount += 1;
       }
     }
-  });
 
-  return {
-    finishedTrainingDaysCount,
-    totalTrainingDaysCount,
-    loggedMainExercisesCount,
-    totalMainExercisesCount,
-    partialDaysCount,
-    loggedCoreBlocksCount,
-    totalCoreBlocksCount,
-  };
+    for (const record of evidence.main) {
+      if (!record?.rows.length) continue;
+      const bodyweightRow = getBoundPushUpBodyweightRow({
+        planId: plan.id, cycle, dayId, exerciseId: record.exercise.id,
+      });
+      if (hasPerformedValues(record, bodyweightRow ? ["reps", "rir"] : MAIN_FIELDS)) {
+        summary.loggedMainExercisesCount += 1;
+      }
+    }
+
+    if (evidence.core.exercises.some((record) => record &&
+      hasPerformedValues(record, CORE_FIELDS.filter((field) => isCoreFieldApplicable(record.exercise, field))))) {
+      summary.loggedCoreBlocksCount += 1;
+    }
+  }
+
+  return summary;
 }

@@ -1,27 +1,42 @@
-import { getExerciseStatus } from "./exerciseStatusHelpers.js";
+import { countPerformedSets, getExerciseStatus } from "./exerciseStatusHelpers.js";
+import { getAssignedCoreBlock, getOwnedCoreLog, readCoreExercise, readMainExercise } from "./workoutContext.js";
 
-function countPerformedSets(exerciseLog) {
-  return exerciseLog?.sets?.filter((set) => set.isDone).length ?? 0;
+const hasUnexpectedLogs = (map, ids) => Object.keys(map ?? {}).some((id) => !ids.includes(id));
+
+export function getWorkoutEvidence(cycle, dayDetails, dayLog) {
+  const mainIds = dayDetails?.exerciseIds ?? [];
+  const ownedDay = dayDetails && dayLog?.dayId === dayDetails.id ? dayLog : undefined;
+  const main = mainIds.map((id) => readMainExercise(cycle, dayDetails, ownedDay, id));
+
+  const mainUnavailable = dayLog !== undefined && (main.some((record) => !record?.ready) ||
+    hasUnexpectedLogs(ownedDay?.mainExerciseLogs, mainIds));
+  return { main, mainUnavailable, core: getCoreBlockEvidence(dayDetails, ownedDay) };
 }
 
-/** Derives display counts without changing completion or workflow closure. */
-export function getWorkoutProgress(dayLog, requiredExerciseIds = []) {
-  const mainLogs = requiredExerciseIds.map(
-    (exerciseId) => dayLog?.mainExerciseLogs?.[exerciseId],
-  );
+export function getCoreBlockEvidence(dayDetails, dayLog) {
+  const block = getAssignedCoreBlock(dayDetails, dayDetails?.coreBlockId);
+  const ownedDay = dayDetails && dayLog?.dayId === dayDetails.id ? dayLog : undefined;
+  const log = getOwnedCoreLog(ownedDay, block);
+  const ids = block?.exerciseIds ?? [];
+  const exercises = ids.map((id) => readCoreExercise(block, log, id));
+  const unavailable = (dayLog !== undefined && !ownedDay) ||
+    (ownedDay !== undefined && ownedDay.coreBlockLog !== null &&
+      (!log || exercises.some((record) => !record?.ready) || hasUnexpectedLogs(log.coreExerciseLogs, ids)));
+  return { log, exercises, unavailable };
+}
 
+export function getNextMainExercise({ main }, hasDayLog) {
+  return hasDayLog ? main.find((record) => record?.ready && !record.exerciseLog.closedAt &&
+    getExerciseStatus(record) !== "complete") : main[0];
+}
+
+/** Counts only owned, unambiguous prescribed rows. Closure is separate. */
+export function getWorkoutProgress({ main, core }) {
   return {
-    totalExerciseCount: requiredExerciseIds.length,
-    completedExerciseCount: mainLogs.filter(
-      (exerciseLog) => getExerciseStatus(exerciseLog) === "complete",
-    ).length,
-    performedMainSetCount: mainLogs.reduce(
-      (total, exerciseLog) => total + countPerformedSets(exerciseLog),
-      0,
-    ),
-    performedCoreSetCount: Object.values(
-      dayLog?.coreBlockLog?.coreExerciseLogs ?? {},
-    ).reduce((total, exerciseLog) => total + countPerformedSets(exerciseLog), 0),
+    totalExerciseCount: main.length,
+    completedExerciseCount: main.filter((record) => getExerciseStatus(record) === "complete").length,
+    performedMainSetCount: main.reduce((total, record) => total + countPerformedSets(record), 0),
+    performedCoreSetCount: core.exercises.reduce((total, record) => total + countPerformedSets(record), 0),
   };
 }
 

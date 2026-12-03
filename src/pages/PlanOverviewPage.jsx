@@ -1,3 +1,4 @@
+import { getWorkoutDay } from "../utils/runtime/workoutContext";
 import { useTranslation } from "../i18n/useTranslation";
 import { createElement, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
@@ -28,7 +29,7 @@ import GuardState from "../components/common/GuardState";
 import FirstStartSafetySheet from "../components/system/FirstStartSafetySheet";
 import { getPlanById } from "../data/plans";
 import { getDaysByPlanId } from "../data/days";
-import { getCurrentLifecycleCycle, getStartableCycleNumber } from "../utils/runtime/cycleStatusHelpers";
+import { getCurrentLifecycleCycle, getStartableCycleNumber, hasKnownCurrentDay, isCompletedTrainingCycle } from "../utils/runtime/cycleStatusHelpers";
 import { revealPanelVariants } from "../styles/motion";
 import {
   hasStoredSafetyAcknowledgement,
@@ -155,7 +156,18 @@ function getPrimaryCta({ t, currentCycle, currentCycleNumber, plan, planId }) {
     };
   }
 
-  if (currentCycle.completedAt) {
+  if (!hasKnownCurrentDay(plan, currentCycle)) {
+    return {
+      mode: "review",
+      eyebrow: "Current status",
+      title: "Current training day is unavailable",
+      body: "This cycle has no usable current training position. Saved records are preserved.",
+      label: "Review cycle",
+      to: `/plan/${plan.id}/cycle`,
+    };
+  }
+
+  if (isCompletedTrainingCycle(plan, currentCycle)) {
     return {
       mode: "review",
       eyebrow: "Current status",
@@ -239,9 +251,8 @@ function PlanOverview({ planId }) {
   if (isSafetyNoticeOpen && !canStartFirstCycle) setIsSafetyNoticeOpen(false);
 
   const totalTrainingDays = days.length || 6;
-  const closedTrainingDays = currentCycle
-    ? days.filter((day) => currentCycle.dayLogs?.[day.id]?.finishedAt).length
-    : 0;
+  const currentDayUnavailable = currentCycle && !hasKnownCurrentDay(plan, currentCycle);
+  const closedTrainingDays = days.filter((day) => getWorkoutDay(plan, currentCycle, day.id).dayMode === "finished").length;
 
   if (!plan) {
     return (
@@ -396,19 +407,19 @@ function PlanOverview({ planId }) {
                 </p>
               </div>
 
-              <div className={`shrink-0 rounded-xl border px-3 py-2 text-center ${meta.accentBorder} ${meta.accentSoft}`}>
-                <p className={`text-2xl font-semibold leading-none tracking-[-0.06em] ${meta.accentText}`}>
-                  {t(closedTrainingDays)}
-                </p>
-                <p className="mt-1 text-[0.58rem] font-bold uppercase tracking-[0.14em] text-[#74808A]">{t("of {value0}", { value0: totalTrainingDays })}</p>
-              </div>
+              {!currentDayUnavailable ? (
+                <div className={`shrink-0 rounded-xl border px-3 py-2 text-center ${meta.accentBorder} ${meta.accentSoft}`}>
+                  <p className={`text-2xl font-semibold leading-none tracking-[-0.06em] ${meta.accentText}`}>
+                    {t(closedTrainingDays)}
+                  </p>
+                  <p className="mt-1 text-[0.58rem] font-bold uppercase tracking-[0.14em] text-[#74808A]">{t("of {value0}", { value0: totalTrainingDays })}</p>
+                </div>
+              ) : null}
             </div>
 
-            <CycleProgress
-              value={closedTrainingDays}
-              total={totalTrainingDays}
-              meta={meta}
-            />
+            {!currentDayUnavailable ? (
+              <CycleProgress value={closedTrainingDays} total={totalTrainingDays} meta={meta} />
+            ) : null}
 
             <Link
               to={displayedPrimaryCta.to}

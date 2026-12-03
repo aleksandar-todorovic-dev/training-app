@@ -14,18 +14,19 @@ import { APP_ACTIONS } from "../state/appActions";
 import { useAppState } from "../state/useAppState";
 import { getExerciseStatus } from "../utils/runtime/exerciseStatusHelpers";
 import { getCoreBlockStatus } from "../utils/runtime/coreStatusHelpers";
-import { getWorkoutAddress, getWorkoutDay } from "../utils/runtime/workoutContext";
-import { canFinishTrainingDay, getCurrentLifecycleCycle } from "../utils/runtime/cycleStatusHelpers";
+import { canFinishTrainingDay, getWorkoutAddress, getWorkoutDay } from "../utils/runtime/workoutContext";
+import { getCurrentLifecycleCycle, hasKnownCurrentDay } from "../utils/runtime/cycleStatusHelpers";
 import { resolveCycleMethodBinding } from "../utils/runtime/advancedMethodContextHelpers.js";
 import { isPreacherMechanicalAddress, isPreacherMechanicalDefinition, isPushUpMechanicalAddress } from "../utils/runtime/advancedMethodValidation.js";
 import { getBoundPushUpBodyweightRow } from "../utils/runtime/advancedMethodHistoryHelpers.js";
 import {
-  getWorkoutProgress,
+  getNextMainExercise, getWorkoutEvidence, getWorkoutProgress,
 } from "../utils/runtime/workoutProgressHelpers";
 
 import AppShell from "../components/layout/AppShell";
 import BackControl from "../components/common/BackControl";
 import GuardState from "../components/common/GuardState";
+import WorkoutRecordNotice from "../components/common/WorkoutRecordNotice";
 import SessionInfoCard from "../components/day/SessionInfoCard";
 import ExerciseListCard from "../components/day/ExerciseListCard";
 import CoreBlockCard from "../components/day/CoreBlockCard";
@@ -41,52 +42,6 @@ import { getWarmupById } from "../data/warmups";
 
 // DayPage display helpers derive labels and next-action data from existing
 // content and runtime logs without mutating workout state.
-function getNextActionableExercise({ exercises, dayLog }) {
-  if (!exercises.length) {
-    return null;
-  }
-
-  if (!dayLog) {
-    return {
-      exercise: exercises[0],
-      exerciseLog: null,
-    };
-  }
-
-  const nextExercise = exercises.find((exercise) => {
-    const exerciseLog = dayLog.mainExerciseLogs?.[exercise.id];
-
-    if (!exerciseLog) {
-      return true;
-    }
-
-    if (exerciseLog.closedAt) {
-      return false;
-    }
-
-    return getExerciseStatus(exerciseLog) !== "complete";
-  });
-
-  if (!nextExercise) {
-    return null;
-  }
-
-  return {
-    exercise: nextExercise,
-    exerciseLog: dayLog.mainExerciseLogs?.[nextExercise.id] ?? null,
-  };
-}
-
-function getExerciseActionLabel(exerciseLog) {
-  const status = getExerciseStatus(exerciseLog);
-
-  if (status === "partial") {
-    return "Continue exercise";
-  }
-
-  return "Start exercise";
-}
-
 function formatTargetRir(targetRir) {
   if (!targetRir) {
     return null;
@@ -199,7 +154,9 @@ function DayWorkout({ planId, dayId }) {
   const currentCycleNumber = planProgress?.currentCycleNumber;
   const currentCycle = getCurrentLifecycleCycle(plan, planProgress);
   const { dayLog, dayMode } = getWorkoutDay(plan, currentCycle, dayId);
-  const coreBlockLog = dayLog?.coreBlockLog ?? null;
+  const evidence = getWorkoutEvidence(currentCycle, dayDetails, dayMode === "upcoming" ? undefined : dayLog);
+  const mainRecords = new Map(evidence.main.filter(Boolean).map((record) => [record.exercise.id, record]));
+  const currentDayUnavailable = currentCycle && !hasKnownCurrentDay(plan, currentCycle);
   const preacher = exercises.find(({ id }) => isPreacherMechanicalAddress({ planId, dayId, exerciseId: id }));
   let preacherNote;
   if (preacher) {
@@ -225,31 +182,22 @@ function DayWorkout({ planId, dayId }) {
     });
   }, [dispatch, planId, dayId, currentCycle, workoutSession, dayMode, dayLog]);
 
-  const progress = getWorkoutProgress(dayLog, dayDetails?.exerciseIds);
-  const { totalExerciseCount, completedExerciseCount, performedMainSetCount } =
-    progress;
-
-  const nextAction = getNextActionableExercise({
-    exercises,
-    dayLog,
-  });
-
-  const nextExercise = nextAction?.exercise ?? null;
-  const nextExerciseLog = nextAction?.exerciseLog ?? null;
-  const nextExerciseCtaLabel = getExerciseActionLabel(nextExerciseLog);
-  const nextExerciseTargetRir = formatTargetRir(
-    nextExercise?.details?.targetRir,
-  );
-
-  const exerciseStatuses = exercises.map((exercise) => ({
-    exerciseId: exercise.id,
-    status: getExerciseStatus(dayLog?.mainExerciseLogs?.[exercise.id]),
+  const progress = getWorkoutProgress(evidence);
+  const { totalExerciseCount, completedExerciseCount, performedMainSetCount } = progress;
+  const next = dayLog !== undefined ? getNextMainExercise(evidence, true) : null;
+  const nextExercise = next?.exercise;
+  const nextExerciseCtaLabel = getExerciseStatus(next) === "partial" ? "Continue exercise" : "Start exercise";
+  const nextExerciseTargetRir = formatTargetRir(nextExercise?.details?.targetRir);
+  const exerciseStatuses = exercises.map(({ id }) => ({
+    exerciseId: id, status: getExerciseStatus(mainRecords.get(id)),
   }));
-
-  const coreStatus = getCoreBlockStatus(coreBlockLog);
+  const coreStatus = evidence.core.unavailable ? "unavailable" : getCoreBlockStatus(evidence.core);
   const modeCopy = getModeCopy(dayMode);
   const isActiveDay = dayMode === "active";
   const canFinishDay = canFinishTrainingDay(plan, currentCycle, dayId);
+  const finishBlock = isActiveDay && dayLog && !canFinishDay
+    ? evidence.main.some((record) => !record?.ready) ? "main" : "position"
+    : undefined;
   // Discard the confirmation when its cycle snapshot is replaced.
   if (finishDayCycle && (!canFinishDay || finishDayCycle !== currentCycle)) {
     setFinishDayCycle(null);
@@ -257,12 +205,9 @@ function DayWorkout({ planId, dayId }) {
 
   // Finish-day warnings are informational only.
   const missingValueWarningSummary = getMissingValueWarningSummary({
-    dayLog,
-    coreExercises,
-    currentCycleNumber,
-    planId,
-    dayId,
+    evidence,
     cycle: currentCycle,
+    dayId,
   });
 
   // Finish day records day-level close intent and returns to Cycle.
@@ -339,6 +284,13 @@ function DayWorkout({ planId, dayId }) {
             </div>
           </div>
         </header>
+
+        {currentDayUnavailable || evidence.mainUnavailable || evidence.core.unavailable || finishBlock ? (
+          <WorkoutRecordNotice
+            currentDayUnavailable={currentDayUnavailable}
+            finishBlock={finishBlock}
+          />
+        ) : null}
 
         <section aria-label={t("Main exercise progress")}>
           <div className="flex items-baseline justify-between gap-3">
@@ -507,12 +459,9 @@ function DayWorkout({ planId, dayId }) {
                 dayId={dayId}
                 exercise={exercise}
                 prescriptionNote={prescriptionNote(exercise)}
-                status={getExerciseStatus(
-                  dayLog?.mainExerciseLogs?.[exercise.id],
-                )}
-                isClosed={Boolean(
-                  dayLog?.mainExerciseLogs?.[exercise.id]?.closedAt,
-                )}
+                status={evidence.mainUnavailable && !mainRecords.get(exercise.id)?.ready
+                  ? "unavailable" : getExerciseStatus(mainRecords.get(exercise.id))}
+                isClosed={Boolean(mainRecords.get(exercise.id)?.exerciseLog?.closedAt)}
                 orderNumber={index + 1}
                 isNext={nextExercise?.id === exercise.id && isActiveDay}
                 isLast={!coreBlock && index === exercises.length - 1}
@@ -525,7 +474,7 @@ function DayWorkout({ planId, dayId }) {
                 dayId={dayId}
                 coreBlock={coreBlock}
                 status={coreStatus}
-                isClosed={Boolean(coreBlockLog?.closedAt)}
+                isClosed={Boolean(evidence.core.log?.closedAt)}
                 coreExerciseCount={coreExerciseCount}
               />
             ) : null}
@@ -562,6 +511,7 @@ function DayWorkout({ planId, dayId }) {
             dayDetails={dayDetails}
             progress={progress}
             hasCoreBlock={Boolean(coreBlock)}
+            hasUnavailableRecord={evidence.mainUnavailable || evidence.core.unavailable}
             missingValueWarningSummary={missingValueWarningSummary}
             onClose={() => setFinishDayCycle(null)}
             onConfirmFinish={handleConfirmFinishDay}

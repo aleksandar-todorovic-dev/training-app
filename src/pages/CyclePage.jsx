@@ -1,5 +1,5 @@
-import { getCurrentLifecycleCycle, isCompletedTrainingCycle } from "../utils/runtime/cycleStatusHelpers";
-import { getWorkoutDay } from "../utils/runtime/workoutContext";
+import { getCurrentLifecycleCycle, hasKnownCurrentDay, isCompletedTrainingCycle } from "../utils/runtime/cycleStatusHelpers";
+import { canFinishTrainingDay, getWorkoutDay } from "../utils/runtime/workoutContext";
 import { performedSetLabel, closedDayCopy } from "../i18n/translate.js";
 import { useTranslation } from "../i18n/useTranslation";
 import { useEffect, useRef } from "react";
@@ -16,17 +16,16 @@ import { useAppState } from "../state/useAppState";
 import AppShell from "../components/layout/AppShell";
 import BackControl from "../components/common/BackControl";
 import GuardState from "../components/common/GuardState";
+import WorkoutRecordNotice from "../components/common/WorkoutRecordNotice";
 import DayCard from "../components/cycle/DayCard";
 import CycleHeader from "../components/cycle/CycleHeader";
 
 import { getPlanById } from "../data/plans";
 import { getDaysByPlanId } from "../data/days";
 import { getDayDetails } from "../data/dayDetails";
-import { getExercisesForDay } from "../data/exercises";
-import { getExerciseStatus } from "../utils/runtime/exerciseStatusHelpers";
 import { getDayModeLabel } from "../utils/runtime/dayModeHelpers";
 import {
-  getWorkoutProgress,
+  getNextMainExercise, getWorkoutEvidence, getWorkoutProgress,
   getClosedDayPresentation,
 } from "../utils/runtime/workoutProgressHelpers";
 
@@ -58,60 +57,6 @@ const STATIC_DAY_DETAIL_HINT_MAP = {
   },
 };
 
-function hasDayActivity(dayLog) {
-  if (!dayLog) {
-    return false;
-  }
-
-  return (
-    Boolean(dayLog.coreBlockLog?.closedAt) ||
-    [
-      ...Object.values(dayLog.mainExerciseLogs),
-      ...Object.values(dayLog.coreBlockLog?.coreExerciseLogs ?? {}),
-    ].some((exerciseLog) => {
-      const hasClosedExercise = Boolean(exerciseLog.closedAt);
-      const hasDoneSet = exerciseLog.sets?.some((set) => set.isDone) ?? false;
-
-      return hasClosedExercise || hasDoneSet;
-    })
-  );
-}
-
-function areAllMainExercisesCompleteOrClosed(dayDetails, dayLog) {
-  if (!dayDetails?.exerciseIds?.length || !dayLog) {
-    return false;
-  }
-
-  return dayDetails.exerciseIds.every((exerciseId) => {
-    const exerciseLog = dayLog.mainExerciseLogs?.[exerciseId];
-
-    return (
-      Boolean(exerciseLog?.closedAt) ||
-      getExerciseStatus(exerciseLog) === "complete"
-    );
-  });
-}
-
-function getHeroCtaLabel({
-  isCycleComplete,
-  currentDayDetails,
-  currentDayLog,
-}) {
-  if (isCycleComplete) {
-    return "Review cycle";
-  }
-
-  if (areAllMainExercisesCompleteOrClosed(currentDayDetails, currentDayLog)) {
-    return "Review day";
-  }
-
-  if (!hasDayActivity(currentDayLog)) {
-    return "Start day";
-  }
-
-  return "Continue day";
-}
-
 // Builds presentation state from existing runtime logs.
 // It never creates or mutates a day, exercise, or core log.
 function getDayRuntimeSummary({
@@ -122,16 +67,27 @@ function getDayRuntimeSummary({
 }) {
   const { dayDetails, dayLog, dayMode } = getWorkoutDay(plan, currentCycle, day.id);
 
-  const progress = getWorkoutProgress(dayLog, dayDetails?.exerciseIds);
+  const evidence = getWorkoutEvidence(currentCycle, dayDetails, dayMode === "upcoming" ? undefined : dayLog);
+  const progress = getWorkoutProgress(evidence);
+  const unavailable = evidence.mainUnavailable || evidence.core.unavailable;
+  const next = getNextMainExercise(evidence, dayLog !== undefined);
+  const hasActivity = progress.performedMainSetCount > 0 || progress.performedCoreSetCount > 0 ||
+    Boolean(evidence.core.log?.closedAt) ||
+    [...evidence.main, ...evidence.core.exercises].some((record) => record?.ready && record.exerciseLog.closedAt);
+  const runtime = { unavailable, next, hasActivity, mainUnavailable: evidence.mainUnavailable };
   const { completedExerciseCount, totalExerciseCount } = progress;
   const progressLabel = t("{value0}/{value1} exercises complete", { value0: completedExerciseCount, value1: totalExerciseCount });
   const dayModeLabel = getDayModeLabel(dayMode);
 
   if (dayMode === "finished") {
+    const closed = closedDayCopy(t, progress, getClosedDayPresentation(progress));
     return {
-      dayMode,
-      ...progress,
-      ...closedDayCopy(t, progress, getClosedDayPresentation(progress)),
+      dayMode, ...progress, ...runtime, ...closed,
+      ...(unavailable ? {
+        evidenceState: "unavailable",
+        statusLabel: t("Workout record unavailable"),
+        statusDetail: progress.performedMainSetCount > 0 ? closed.statusDetail : null,
+      } : {}),
     };
   }
 
@@ -140,7 +96,8 @@ function getDayRuntimeSummary({
       dayMode,
       evidenceState: "current",
       ...progress,
-      statusLabel: t("Current · {value0}", { value0: progressLabel }),
+      ...runtime,
+      statusLabel: t(unavailable ? "Workout record unavailable" : "Current · {value0}", { value0: progressLabel }),
       statusDetail: null,
     };
   }
@@ -155,58 +112,14 @@ function getDayRuntimeSummary({
     };
   }
 
-  if (dayLog) {
-    return {
-      dayMode,
-      evidenceState: "partial",
-      ...progress,
-      statusLabel: t("In progress · {value0}", { value0: progressLabel }),
-      statusDetail: null,
-    };
-  }
-
   return {
     dayMode,
     evidenceState: "upcoming",
     ...progress,
+    ...runtime,
     statusLabel: dayModeLabel,
     statusDetail: null,
   };
-}
-
-function getNextExerciseName({ planId, dayDetails, dayLog }) {
-  if (!dayDetails?.exerciseIds?.length) {
-    return "Open workout";
-  }
-
-  const exercises = getExercisesForDay(planId, dayDetails.exerciseIds);
-
-  if (!dayLog) {
-    return exercises[0]?.name ?? "Open workout";
-  }
-
-  const nextExerciseId = dayDetails.exerciseIds.find((exerciseId) => {
-    const exerciseLog = dayLog.mainExerciseLogs?.[exerciseId];
-
-    if (!exerciseLog) {
-      return true;
-    }
-
-    if (exerciseLog.closedAt) {
-      return false;
-    }
-
-    return getExerciseStatus(exerciseLog) !== "complete";
-  });
-
-  if (!nextExerciseId) {
-    return "Ready to finish day";
-  }
-
-  return (
-    exercises.find((exercise) => exercise.id === nextExerciseId)?.name ??
-    "Open workout"
-  );
 }
 
 // Rest slots are display-only rhythm markers.
@@ -268,6 +181,10 @@ function getRhythmDayAriaLabel(day, summary, t) {
       .join(", ");
   }
 
+  if (summary?.dayMode === "inactive") {
+    return `${t("{label} {name}", { label: day.label, name: day.name })}, ${t("Inactive")}`;
+  }
+
   return t("{value0} {value1}, upcoming preview", { value0: day.label, value1: day.name });
 }
 
@@ -302,7 +219,7 @@ export default function CyclePage() {
   const planProgress = state.progressByPlan[planId];
   const currentCycleNumber = planProgress?.currentCycleNumber ?? 1;
   const currentCycle = getCurrentLifecycleCycle(plan, planProgress);
-  const currentDayId = currentCycle?.currentDayId ?? "d1";
+  const currentDayId = currentCycle?.currentDayId;
   const isCycleComplete = isCompletedTrainingCycle(plan, currentCycle);
   const isCutPlan = planId === "cut-pro";
 
@@ -330,31 +247,23 @@ export default function CyclePage() {
 
   const totalTrainingDays = days.length;
   const currentDay =
-    days.find((day) => day.id === currentDayId) ?? days[0] ?? null;
+    days.find((day) => day.id === currentDayId) ?? null;
 
   const currentDayDetails = currentDay
     ? getDayDetails(planId, currentDay.id)
-    : null;
-
-  const currentDayLog = currentDay
-    ? currentCycle?.dayLogs?.[currentDay.id]
     : null;
 
   const currentDaySummary = currentDay
     ? daySummaries.find(({ day }) => day.id === currentDay.id)
     : null;
 
-  const nextExerciseName = getNextExerciseName({
-    planId,
-    dayDetails: currentDayDetails,
-    dayLog: currentDayLog,
-  });
-
-  const heroCtaLabel = getHeroCtaLabel({
-    isCycleComplete,
-    currentDayDetails,
-    currentDayLog,
-  });
+  const nextExerciseName = currentDaySummary?.next?.exercise.name ??
+    (!currentDaySummary?.mainUnavailable && canFinishTrainingDay(plan, currentCycle, currentDayId)
+      ? "Ready to finish day"
+      : null);
+  const heroCtaLabel = isCycleComplete ? "Review cycle"
+    : currentDaySummary?.unavailable || currentDaySummary?.dayMode !== "active" || !currentDaySummary?.next
+      ? "Review day" : currentDaySummary.hasActivity ? "Continue day" : "Start day";
 
   const upcomingDays = daySummaries.filter(
     ({ dayMode }) => dayMode === "upcoming",
@@ -386,6 +295,21 @@ export default function CyclePage() {
         context={plan.name}
         title={t("Start this plan cycle first.")}
         description={t("The dashboard becomes active after you explicitly start the cycle from Plan Overview.")}
+        primaryTo={`/plan/${planId}`}
+        primaryLabel={t("Go to plan overview")}
+        secondaryTo="/"
+        secondaryLabel={t("Back to home")}
+      />
+    );
+  }
+
+  if (!hasKnownCurrentDay(plan, currentCycle) || !currentDay) {
+    return (
+      <GuardState
+        eyebrow={t("Cycle unavailable")}
+        context={plan.name}
+        title={t("Current training day is unavailable")}
+        description={t("This cycle has no usable current training position. Saved records are preserved.")}
         primaryTo={`/plan/${planId}`}
         primaryLabel={t("Go to plan overview")}
         secondaryTo="/"
@@ -540,6 +464,10 @@ export default function CyclePage() {
                     "Open the current training day and keep the cycle moving."))}
               </p>
 
+              {currentDaySummary?.unavailable ? (
+                <div className="mt-4"><WorkoutRecordNotice /></div>
+              ) : null}
+
               {isCycleComplete ? (
                 <div className="mt-4 border-y border-[#2A3138] py-3">
                   <p className="text-xs font-semibold text-[#8FCDA6]">{t("{value0}/{value1} training days closed", { value0: completedDayCount, value1: totalTrainingDays })}</p>
@@ -580,22 +508,24 @@ export default function CyclePage() {
                     ) : null}
                   </div>
 
-                  <div className="mt-4 flex items-start gap-3">
-                    <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#B8F36B]/[0.09] text-[#C8F78F]">
-                      <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                  {nextExerciseName && currentDaySummary?.dayMode === "active" ? (
+                    <div className="mt-4 flex items-start gap-3">
+                      <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#B8F36B]/[0.09] text-[#C8F78F]">
+                        <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-[0.6rem] font-bold uppercase tracking-[0.13em] text-[#77818B]">
+                          {t(nextExerciseName === "Ready to finish day"
+                            ? "Next step"
+                            : "Next exercise")}
+                        </p>
+                        <p className="mt-1 text-sm font-semibold leading-5 text-[#F3F5F1]">
+                          {t(nextExerciseName)}
+                        </p>
+                        <p className="mt-1 text-xs leading-5 text-[#77818B]">{t("Warm-up guidance is available inside the day.")}</p>
+                      </div>
                     </div>
-                    <div className="min-w-0">
-                      <p className="text-[0.6rem] font-bold uppercase tracking-[0.13em] text-[#77818B]">
-                        {t(nextExerciseName === "Ready to finish day"
-                          ? "Next step"
-                          : "Next exercise")}
-                      </p>
-                      <p className="mt-1 text-sm font-semibold leading-5 text-[#F3F5F1]">
-                        {t(nextExerciseName)}
-                      </p>
-                      <p className="mt-1 text-xs leading-5 text-[#77818B]">{t("Warm-up guidance is available inside the day.")}</p>
-                    </div>
-                  </div>
+                  ) : null}
                 </>
               )}
 

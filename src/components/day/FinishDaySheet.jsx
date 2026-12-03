@@ -29,6 +29,7 @@ export default function FinishDaySheet({
   dayDetails,
   progress,
   hasCoreBlock = false,
+  hasUnavailableRecord = false,
   missingValueWarningSummary,
   isPersistenceAvailable = true,
   onClose,
@@ -44,7 +45,7 @@ export default function FinishDaySheet({
   const isBaselineWarning = warningSummary.warningType === "baseline";
 
   const warningTitle = hasNoPerformedSets
-    ? "No performed sets yet"
+    ? hasUnavailableRecord ? "Some saved workout records are unavailable" : "No performed sets yet"
     : isBaselineWarning
       ? "Baseline heads-up"
       : "Carry-over heads-up";
@@ -106,6 +107,9 @@ export default function FinishDaySheet({
             <p className="mt-1 text-xs font-semibold text-[#C5C1E7]">
               {t(performedSetLabel(t, progress.performedCoreSetCount, "Core"))}
             </p>
+          ) : null}
+          {hasUnavailableRecord && !hasNoPerformedSets ? (
+            <p className="mt-1 text-xs text-[#E2D0AB]">{t("Some saved workout records are unavailable")}</p>
           ) : null}
           <p className="mt-1 text-sm leading-6 text-[#AAB2BA]">{t("Closing records this day as finished and moves the cycle to the next planned workout.")}</p>
         </div>

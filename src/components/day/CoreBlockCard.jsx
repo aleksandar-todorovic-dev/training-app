@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { Check, ChevronRight, ShieldCheck } from "lucide-react";
 
 function getStatusLabel(status, isClosed) {
+  if (status === "unavailable") return "Unavailable";
   if (status === "complete") {
     return "Complete";
   }

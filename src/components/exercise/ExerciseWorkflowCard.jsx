@@ -90,6 +90,8 @@ export default function ExerciseWorkflowCard({
   exercise,
   sets = [],
   isReadOnly = false,
+  recordUnavailable = false,
+  prescribedSetCount,
   hasPreviousValues = false,
   dayMode = "inactive",
   isClosed = false,
@@ -153,17 +155,19 @@ export default function ExerciseWorkflowCard({
   return (
     <>
       <div className="space-y-5">
-        {isReadOnly ? (
+        {isReadOnly && !recordUnavailable ? (
           <section
             role="note"
             className="border-l-2 border-[#77818B] bg-[#13181D]/55 px-4 py-3"
           >
             <p className="text-[0.68rem] font-semibold uppercase tracking-[0.12em] text-[#AAB2BA]">{t("Read-only preview")}</p>
-            <p className="mt-1 text-sm leading-6 text-[#AAB2BA]">{t("Review the prescription now. Logging opens when this day becomes current.")}</p>
+            {dayMode === "upcoming" ? (
+              <p className="mt-1 text-sm leading-6 text-[#AAB2BA]">{t("Review the prescription now. Logging opens when this day becomes current.")}</p>
+            ) : null}
           </section>
         ) : null}
 
-        {isClosedLog ? (
+        {isClosedLog && !isReadOnly ? (
           <section
             role="note"
             className="border-l-2 border-[#79C89A] bg-[#79C89A]/[0.05] px-4 py-3"
@@ -276,7 +280,9 @@ export default function ExerciseWorkflowCard({
               </div>
 
               <p className="shrink-0 text-xs font-semibold tabular-nums text-[#AAB2BA]">
-                {isReadOnly ? t("{count} sets", { count: sets.length }) : setProgressLabel}
+                {recordUnavailable
+                  ? t("{count} prescribed sets", { count: prescribedSetCount })
+                  : isReadOnly ? t("{count} sets", { count: sets.length }) : setProgressLabel}
               </p>
             </div>
 

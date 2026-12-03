@@ -36,27 +36,15 @@ function createEmptySummary(currentCycleNumber) {
  * Missing values warn the user, but they do not block Finish day.
  * Set completion remains controlled by isDone.
  */
-export function getMissingValueWarningSummary({
-  dayLog,
-  coreExercises = [],
-  currentCycleNumber = 1,
-  planId,
-  dayId,
-  cycle,
-}) {
-  const summary = createEmptySummary(currentCycleNumber);
+export function getMissingValueWarningSummary({ evidence, cycle, dayId }) {
+  const summary = createEmptySummary(cycle?.cycleNumber ?? 1);
 
-  if (!dayLog) {
-    return summary;
-  }
-
-  // Only checked sets are inspected. Unchecked sets are treated as not performed,
-  // not as missing data.
-  const hasCurrentDay = cycle?.cycleNumber === currentCycleNumber && cycle.dayLogs?.[dayId] === dayLog;
-  Object.entries(dayLog.mainExerciseLogs ?? {}).forEach(([exerciseId, exerciseLog]) => {
-    const bodyweightRow = hasCurrentDay
-      ? getBoundPushUpBodyweightRow({ planId, cycle, dayId, exerciseId }) : null;
-    exerciseLog.sets?.forEach((set) => {
+  evidence.main.forEach((record) => {
+    if (!record) return;
+    const bodyweightRow = getBoundPushUpBodyweightRow({
+      planId: cycle?.planId, cycle, dayId, exerciseId: record.exercise.id,
+    });
+    record.rows.forEach((set) => {
       if (!set.isDone) {
         return;
       }
@@ -77,20 +65,17 @@ export function getMissingValueWarningSummary({
     });
   });
 
-  const coreExerciseLogs = dayLog.coreBlockLog?.coreExerciseLogs ?? {};
-
-  // Core warnings use each exercise log type to decide whether reps or time is required.
-  coreExercises.forEach((coreExercise) => {
-    const coreExerciseLog = coreExerciseLogs[coreExercise.id];
-
-    coreExerciseLog?.sets?.forEach((set) => {
+  evidence.core.exercises.forEach((record) => {
+    if (!record) return;
+    const { exercise } = record;
+    record.rows.forEach((set) => {
       if (!set.isDone) {
         return;
       }
 
       summary.completedSetCount += 1;
 
-      const valueField = coreExercise.logType === "time" ? "time" : "reps";
+      const valueField = exercise.logType === "time" ? "time" : "reps";
 
       if (!hasValue(set[valueField])) {
         summary.missingCoreImportantCount += 1;
@@ -100,7 +85,7 @@ export function getMissingValueWarningSummary({
         summary.missingCoreImportantCount += 1;
       }
 
-      if (coreExercise.tracksLoad && !hasValue(set.load)) {
+      if (exercise.tracksLoad && !hasValue(set.load)) {
         summary.missingCoreLoadCount += 1;
       }
     });

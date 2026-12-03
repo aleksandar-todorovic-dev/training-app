@@ -6,14 +6,15 @@ import { APP_ACTIONS } from "../state/appActions";
 import AppShell from "../components/layout/AppShell";
 import BackControl from "../components/common/BackControl";
 import GuardState from "../components/common/GuardState";
+import WorkoutRecordNotice from "../components/common/WorkoutRecordNotice";
 import { getPlanById } from "../data/plans";
 import { getDayDetails } from "../data/dayDetails";
 import { getExerciseById } from "../data/exercises";
 import ExerciseWorkflowCard from "../components/exercise/ExerciseWorkflowCard";
 import { sanitizeSetInputValue } from "../utils/runtime/setInputHelpers";
 import { hasCarryOverValuesForExercise } from "../utils/runtime/carryOverHelpers";
-import { getCurrentLifecycleCycle } from "../utils/runtime/cycleStatusHelpers";
-import { canWorkOnDay, getMainExerciseTarget, getWorkoutAddress, getWorkoutDay } from "../utils/runtime/workoutContext";
+import { getCurrentLifecycleCycle, hasKnownCurrentDay } from "../utils/runtime/cycleStatusHelpers";
+import { canWorkOnDay, getWorkoutAddress, getWorkoutDay, readMainExercise } from "../utils/runtime/workoutContext";
 import { getExerciseStatus } from "../utils/runtime/exerciseStatusHelpers";
 import { resolveCycleMethodBinding } from "../utils/runtime/advancedMethodContextHelpers.js";
 import { deriveMethodState, getApplicableSetIndexes } from "../utils/runtime/advancedMethodHelpers.js";
@@ -44,7 +45,10 @@ function buildStaticExerciseRows(exercise) {
   }));
 }
 
-function getExerciseState({ dayMode, exerciseLog }) {
+function getExerciseState({ dayMode, record, recordUnavailable }) {
+  if (recordUnavailable || dayMode === "inactive") {
+    return { label: recordUnavailable ? "Unavailable" : "Read-only workout", className: "text-[#AAB2BA]" };
+  }
   if (dayMode === "upcoming") {
     return {
       label: "Preview",
@@ -59,7 +63,7 @@ function getExerciseState({ dayMode, exerciseLog }) {
     };
   }
 
-  const status = getExerciseStatus(exerciseLog);
+  const status = getExerciseStatus(record);
 
   if (status === "complete") {
     return {
@@ -68,7 +72,7 @@ function getExerciseState({ dayMode, exerciseLog }) {
     };
   }
 
-  if (exerciseLog?.closedAt) {
+  if (record?.exerciseLog?.closedAt) {
     return {
       label: status === "partial" ? "Closed partial" : "Closed",
       className: status === "partial" ? "text-[#F1B864]" : "text-[#AAB2BA]",
@@ -113,27 +117,26 @@ export default function ExercisePage() {
   const currentCycleNumber = planProgress?.currentCycleNumber;
   const currentCycle = getCurrentLifecycleCycle(plan, planProgress);
   const { dayLog, dayMode } = getWorkoutDay(plan, currentCycle, dayId);
-  const exerciseLog = dayLog?.mainExerciseLogs?.[exerciseId];
-  const target = currentCycle && dayDetails && getMainExerciseTarget(currentCycle, dayDetails, dayLog, exerciseId);
-  const canEdit = !isWorkoutBlocked && canWorkOnDay(dayMode) && Boolean(target);
+  const record = readMainExercise(currentCycle, dayDetails, dayLog, exerciseId);
+  const exerciseLog = record?.exerciseLog;
+  const canEdit = !isWorkoutBlocked && canWorkOnDay(dayMode) && Boolean(record?.ready);
   const isUpcomingPreview = dayMode === "upcoming";
-  const needsDayEntryFirst = dayMode === "active" && isExerciseInDay && !dayLog;
-
-  const runtimeSets = Array.isArray(exerciseLog?.sets)
-    ? exerciseLog.sets.filter(Boolean).map((set) => ({
-      setNumber: set.setIndex,
-      weight: set.weight,
-      reps: set.reps,
-      rir: set.rir,
-      isDone: set.isDone,
-    }))
-    : [];
+  const needsDayEntryFirst = dayMode === "active" && isExerciseInDay && dayLog === undefined;
+  const currentDayUnavailable = currentCycle && !hasKnownCurrentDay(plan, currentCycle);
+  const recordUnavailable = !isUpcomingPreview && dayLog !== undefined && !record?.ready;
+  const runtimeSets = record?.rows.map((set) => ({
+    setNumber: set.setIndex,
+    weight: set.weight,
+    reps: set.reps,
+    rir: set.rir,
+    isDone: set.isDone,
+  })) ?? [];
   const previewSets = buildStaticExerciseRows(exercise);
 
   // Upcoming days use static preview rows. Active/finished days use runtime rows.
   const displaySets = isUpcomingPreview ? previewSets : runtimeSets;
 
-  const resolvedMethod = target?.method ?? resolveCycleMethodBinding({ planId, cycle: currentCycle, dayId, exerciseId });
+  const resolvedMethod = record?.method ?? resolveCycleMethodBinding({ planId, cycle: currentCycle, dayId, exerciseId });
   const methodView = { entries: {}, unavailable: false };
   if (!isUpcomingPreview && isPreacherMechanicalAddress({ planId, dayId, exerciseId })) {
     methodView.preacherBase = resolvedMethod.status === "resolved" && isPreacherMechanicalDefinition(resolvedMethod.definition);
@@ -141,12 +144,12 @@ export default function ExercisePage() {
   const canEditMethod = canEdit && typeof currentCycle?.startedAt === "string" &&
     currentCycle.startedAt.trim() !== "";
   const isPushUp = isPushUpMechanicalAddress({ planId, dayId, exerciseId });
-  const pushUpRow = !isUpcomingPreview && target && isPushUp
+  const pushUpRow = !isUpcomingPreview && isPushUp
     ? getBoundPushUpBodyweightRow({ planId, cycle: currentCycle, dayId, exerciseId }) : null;
   if (isPushUp && !isUpcomingPreview) methodView.pushUpBase = Boolean(pushUpRow);
   if (!isUpcomingPreview && resolvedMethod.status === "resolved") {
-    const indexes = isPushUp && (!canEditMethod || !pushUpRow)
-      ? [] : getApplicableSetIndexes(resolvedMethod.definition, exerciseLog?.sets);
+    const indexes = !record?.ready || (isPushUp && (!canEditMethod || !pushUpRow))
+      ? [] : getApplicableSetIndexes(resolvedMethod.definition, record.rows);
     methodView.unavailable = indexes.length === 0;
     methodView.machineAssistance = canEditMethod && indexes.length === 2 &&
       resolvedMethod.definition.definitionId === "bulk-pro/assisted-pull-up-cluster/cluster" &&
@@ -312,10 +315,7 @@ export default function ExercisePage() {
     );
   }
 
-  const exerciseState = getExerciseState({
-    dayMode,
-    exerciseLog,
-  });
+  const exerciseState = getExerciseState({ dayMode, record, recordUnavailable });
 
   return (
     <AppShell>
@@ -344,10 +344,16 @@ export default function ExercisePage() {
           </div>
         </header>
 
+        {currentDayUnavailable || recordUnavailable ? (
+          <WorkoutRecordNotice currentDayUnavailable={currentDayUnavailable} />
+        ) : null}
+
         <ExerciseWorkflowCard
           exercise={exercise}
           sets={displaySets}
           isReadOnly={!canEdit}
+          recordUnavailable={recordUnavailable || currentDayUnavailable}
+          prescribedSetCount={record?.setCount ?? exercise.setCount}
           hasPreviousValues={hasPreviousValues}
           dayMode={dayMode}
           isClosed={Boolean(exerciseLog?.closedAt)}

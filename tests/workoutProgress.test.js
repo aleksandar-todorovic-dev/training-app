@@ -7,10 +7,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { createServer } from "vite";
 
-import {
-  getWorkoutProgress,
-  getClosedDayPresentation,
-} from "../src/utils/runtime/workoutProgressHelpers.js";
+
 
 // Run with: node tests/workoutProgress.test.js
 // Use the existing Vite transform for JSX and extensionless application imports.
@@ -19,7 +16,7 @@ let vite;
 let appReducer, actions, appInitialState, AppStateContext;
 let getDayDetails, getDayDetailsByPlanId;
 let getCoreBlockById, getCoreExercisesByIds, getCycleSummary;
-let getMissingValueWarningSummary;
+let getMissingValueWarningSummary, getWorkoutEvidence, getWorkoutProgress, getClosedDayPresentation;
 let DayPage, ExercisePage, CorePage, CyclePage, FinishDaySheet;
 after(() => vite?.close());
 before(async () => {
@@ -39,6 +36,7 @@ before(async () => {
     { getCoreBlockById, getCoreExercisesByIds },
     { getCycleSummary },
     { getMissingValueWarningSummary },
+    { getWorkoutEvidence, getWorkoutProgress, getClosedDayPresentation },
     { default: DayPage },
     { default: ExercisePage },
     { default: CorePage },
@@ -53,6 +51,7 @@ before(async () => {
     "data/core/index.js",
     "utils/runtime/cycleSummaryHelpers.js",
     "utils/runtime/missingValueWarningHelpers.js",
+    "utils/runtime/workoutProgressHelpers.js",
     "pages/DayPage.jsx",
     "pages/ExercisePage.jsx",
     "pages/CorePage.jsx",
@@ -92,7 +91,8 @@ function workout(planId, dayId = "d1") {
     }
   };
   const day = () => cycle().dayLogs[dayId];
-  const progress = () => getWorkoutProgress(day(), details.exerciseIds);
+  const evidence = () => getWorkoutEvidence(cycle(), details, day());
+  const progress = () => getWorkoutProgress(evidence());
   const exerciseId = details.exerciseIds[0];
   const toggle = (id = exerciseId, setIndex = 1) =>
     send(actions.SET_EXERCISE_SET_DONE, { exerciseId: id, setIndex, isDone: true });
@@ -118,7 +118,7 @@ function workout(planId, dayId = "d1") {
     dayDetails: details,
     progress: progress(),
     hasCoreBlock: Boolean(coreBlock),
-    missingValueWarningSummary: getMissingValueWarningSummary({ dayLog: day(), coreExercises }),
+    missingValueWarningSummary: getMissingValueWarningSummary({ evidence: evidence(), cycle: cycle(), dayId }),
   }));
   return { send, ensureDay, cycle, day, details, progress, exerciseId, toggle,
     closeDay, closeCycle, ensureCore, coreExercises, renderDay, renderExercise, renderCore,
@@ -535,3 +535,136 @@ test("ordinary references still combine Cycle 2 KG with Cycle 1 reps/RIR field b
     assert.deepEqual(JSON.parse(prior),{1:cycles[1],2:cycles[2]});
   }
 });
+
+for (const planId of ["bulk-pro", "cut-pro"]) {
+  test(`${planId}: Cycle only shows readiness when lifecycle allows finishing the active day`, () => {
+    const w = workout(planId, "d2");
+    assert.match(w.renderDay(), />Finish day</);
+    assert.doesNotMatch(w.renderCycle(), /Ready to finish day/);
+    w.toggle();
+    assert.match(w.renderDay(), />Finish day</);
+    assert.doesNotMatch(w.renderCycle(), /Ready to finish day/);
+
+    for (const { setIndex } of w.day().mainExerciseLogs[w.exerciseId].sets) {
+      w.toggle(w.exerciseId, setIndex);
+    }
+    for (const exerciseId of w.details.exerciseIds.slice(1)) {
+      w.send(actions.MARK_EXERCISE_CLOSED, { exerciseId, closedAt: "2026-10-31T10:15:00Z" });
+    }
+    assert.match(w.renderCycle(), /Ready to finish day/);
+    assert.match(w.renderDay(), />Finish day</);
+
+    const { dayLogs } = w.cycle();
+    const earlierFinishedAt = dayLogs.d1.finishedAt;
+    const assertBlocked = (reason) => {
+      const before = w.state();
+      const snapshot = JSON.stringify(before);
+      w.closeDay();
+      assert.equal(w.state(), before, reason);
+      assert.match(w.renderDay(), /This day cannot be finished at the saved cycle position/);
+      assert.doesNotMatch(w.renderDay(), />Finish day</);
+      const cyclePage = w.renderCycle();
+      assert.match(cyclePage, /Review day/);
+      assert.equal(cyclePage.includes("Ready to finish day"), false, reason);
+      assert.equal(JSON.stringify(w.state()), snapshot);
+    };
+
+    dayLogs.d1.finishedAt = null;
+    assertBlocked("earlier day is still open");
+    dayLogs.d1.finishedAt = earlierFinishedAt;
+
+    const later = workout(planId, "d3");
+    later.closeDay();
+    dayLogs.d3 = later.day();
+    assertBlocked("later day is already closed");
+    delete dayLogs.d3;
+
+    assert.match(w.renderCycle(), /Ready to finish day/);
+    w.closeDay();
+    assert.equal(w.cycle().currentDayId, "d3");
+  });
+
+  test(`${planId}: R04 counts valid saved sets without completing or opening a damaged Main exercise`, () => {
+    const w = workout(planId);
+    const log = w.day().mainExerciseLogs[w.exerciseId];
+    const [first, second] = log.sets;
+    const sibling = w.details.exerciseIds[1];
+    first.isDone = true;
+    first.reps = "12";
+    log.closedAt = "legacy-closure";
+    log.sets = [first];
+    const snapshot = JSON.stringify(w.state());
+    assert.equal(w.progress().performedMainSetCount, 1);
+    assert.equal(w.progress().completedExerciseCount, 0);
+    assert.match(w.renderDay(), /Workout record unavailable/);
+    assert.doesNotMatch(w.renderDay(), />Finish day</);
+    assert.match(w.renderExercise(), /Workout record unavailable/);
+    assert.doesNotMatch(w.renderExercise(), /<input|aria-pressed=|Finish exercise/);
+    assert.match(w.renderExercise("d1", sibling), /<input/);
+    assert.match(w.renderCycle(), /Review day/);
+    assert.doesNotMatch(w.renderCycle(), /Ready to finish day/);
+    const state = w.state();
+    w.closeDay();
+    assert.equal(w.state(), state);
+    assert.equal(JSON.stringify(w.state()), snapshot);
+
+    log.sets = [first, { ...first }, { ...second, isDone: true }, { ...second, setIndex: 99, isDone: true }];
+    assert.equal(w.progress().performedMainSetCount, 1);
+    assert.equal(w.progress().completedExerciseCount, 0);
+    log.exerciseId = sibling;
+    assert.equal(w.progress().performedMainSetCount, 0);
+  });
+
+  test(`${planId}: R10 only attributed Core rows count in Day, workbench and recap`, () => {
+    const w = workout(planId, "d2");
+    w.ensureCore();
+    const core = w.day().coreBlockLog;
+    const [first, sibling] = w.coreExercises;
+    const log = core.coreExerciseLogs[first.id];
+    const row = log.sets[0];
+    Object.assign(row, { isDone: true, load: "42" });
+    log.sets = [row, { ...row, setIndex: 99 }];
+    core.coreExerciseLogs.foreign = { ...log, coreExerciseId: "foreign", sets: [{ ...row, reps: "12" }] };
+    const summarize = () => getCycleSummary({ cycle: w.cycle(), dayDetailsList: getDayDetailsByPlanId(planId) });
+    assert.equal(w.progress().performedCoreSetCount, 1);
+    assert.equal(summarize().loggedCoreBlocksCount, 0);
+    assert.equal(summarize().unavailableDaysCount, 1);
+    assert.match(w.renderCore(), /Workout record unavailable/);
+    assert.match(w.renderCore(), /1\/9 performed/);
+    assert.doesNotMatch(w.renderCore(), /Finish core block/);
+    assert.ok(w.renderCore().includes(sibling.name));
+    assert.match(w.renderCore(), /<input/);
+    const before = w.state();
+    w.send(actions.MARK_CORE_BLOCK_CLOSED, { closedAt: "2026-11-01T11:15:00Z" });
+    assert.equal(w.state(), before);
+    Object.assign(row, { reps: "8" });
+    assert.equal(summarize().loggedCoreBlocksCount, 1);
+    w.closeDay();
+    assert.equal(w.cycle().currentDayId, "d3");
+    assert.equal(w.day().coreBlockLog, core);
+    assert.match(w.renderCycle(), /Workout record unavailable/);
+    assert.match(w.renderCycle(), /1 Core set performed/);
+    core.coreBlockId = "core-b";
+    assert.equal(w.progress().performedCoreSetCount, 0);
+    assert.equal(summarize().loggedCoreBlocksCount, 0);
+  });
+
+  test(`${planId}: an unknown day pointer has no dashboard fallback or edit target`, () => {
+    const w = workout(planId, "d2");
+    w.ensureCore();
+    w.cycle().currentDayId = "unknown-day";
+    const before = JSON.stringify(w.state());
+    const dashboard = w.renderCycle();
+    assert.match(dashboard, /Current training day is unavailable/);
+    assert.doesNotMatch(dashboard, /aria-current="step"|Start day|Continue day|day\/d1/);
+    for (const html of [w.renderDay(), w.renderExercise(), w.renderCore()]) {
+      assert.match(html, /Current training day is unavailable/);
+      assert.doesNotMatch(html, /<input|aria-pressed=|>Finish day</);
+    }
+    const original = w.state();
+    w.closeDay();
+    w.toggle();
+    assert.equal(w.state(), original);
+    assert.equal(JSON.stringify(w.state()), before);
+  });
+}

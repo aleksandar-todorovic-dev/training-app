@@ -9,6 +9,7 @@ import {
 import AppShell from "../components/layout/AppShell";
 import BackControl from "../components/common/BackControl";
 import GuardState from "../components/common/GuardState";
+import WorkoutRecordNotice from "../components/common/WorkoutRecordNotice";
 import PrimaryButton from "../components/common/PrimaryButton";
 import SecondaryButton from "../components/common/SecondaryButton";
 
@@ -17,7 +18,7 @@ import { useAppState } from "../state/useAppState";
 import { getDayDetails } from "../data/dayDetails";
 import { getPlanById } from "../data/plans";
 import { getCycleSummary } from "../utils/runtime/cycleSummaryHelpers";
-import { getCurrentLifecycleCycle, getStartableCycleNumber, isCompletedTrainingCycle } from "../utils/runtime/cycleStatusHelpers";
+import { getCurrentLifecycleCycle, getStartableCycleNumber, hasKnownCurrentDay, isCompletedTrainingCycle } from "../utils/runtime/cycleStatusHelpers";
 
 const PLAN_META = {
   "bulk-pro": {
@@ -159,6 +160,7 @@ export default function EndCyclePage() {
   const hasLoggedCoreWork = cycleSummary.loggedCoreBlocksCount > 0;
   const hasAnyLoggedWork = hasLoggedMainWork || hasLoggedCoreWork;
   const isEmptyClosedCycle = !hasAnyLoggedWork;
+  const hasUnavailableDays = cycleSummary.unavailableDaysCount > 0;
 
   const hasPartialLoggedWork =
     hasAnyLoggedWork &&
@@ -202,6 +204,21 @@ export default function EndCyclePage() {
     );
   }
 
+  if (currentCycle && !hasKnownCurrentDay(plan, currentCycle)) {
+    return (
+      <GuardState
+        eyebrow={t("Cycle review")}
+        context={t(plan.name)}
+        title={t("Current training day is unavailable")}
+        description={t("This cycle has no usable current training position. Saved records are preserved.")}
+        primaryTo={`/plan/${planId}/cycle`}
+        primaryLabel={t("Back to cycle")}
+        secondaryTo={`/plan/${planId}`}
+        secondaryLabel={t("View plan")}
+      />
+    );
+  }
+
   if (!isCycleComplete) {
     return (
       <GuardState
@@ -215,6 +232,7 @@ export default function EndCyclePage() {
         secondaryTo={`/plan/${planId}`}
         secondaryLabel={t("View plan")}
       >
+        {hasUnavailableDays ? <WorkoutRecordNotice /> : null}
         <section className="rounded-[1.15rem] border border-[#2A3138] bg-[#13181D] px-4 py-4">
           <div className="flex items-start justify-between gap-4">
             <div>
@@ -267,6 +285,8 @@ export default function EndCyclePage() {
           />
         </header>
 
+        {hasUnavailableDays ? <WorkoutRecordNotice /> : null}
+
         <section aria-labelledby="cycle-evidence-title">
           <div>
             <p className="text-[0.68rem] font-semibold uppercase tracking-[0.13em] text-[#8B949D]">{t("Cycle evidence")}</p>
@@ -297,11 +317,11 @@ export default function EndCyclePage() {
               index={3}
               label="Partial days"
               helper={
-                t(isEmptyClosedCycle
-                  ? "No performed main/Core values in this recap"
-                  : hasPartialDays
-                    ? "Closed with some prescribed work unfinished"
-                    : "No partial days")
+                t(hasPartialDays
+                  ? "Closed with some prescribed work unfinished"
+                  : hasUnavailableDays
+                    ? "Some saved workout records are unavailable"
+                    : isEmptyClosedCycle ? "No performed main/Core values in this recap" : "No partial days")
               }
               value={cycleSummary.partialDaysCount}
               tone={hasPartialDays ? "amber" : "neutral"}
@@ -331,7 +351,9 @@ export default function EndCyclePage() {
           <div className="mt-3 border-y border-[#2A3138]">
             <ContinuityRow index={1} title={t("Logged work stays useful")}>
               {t(isEmptyClosedCycle
-                ? "This recap has no values from performed main or Core sets. Earlier valid main-set references may still be available."
+                ? hasUnavailableDays
+                  ? "Usable sets still count. Saved data is preserved."
+                  : "This recap has no values from performed main or Core sets. Earlier valid main-set references may still be available."
                 : hasPartialLoggedWork
                   ? "The next cycle uses the latest available values from performed sets, separately for each field. Partial work stays partial."
                   : "Your performed set values provide useful reference points for the next pass through the plan.")}

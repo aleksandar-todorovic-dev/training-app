@@ -18,7 +18,7 @@ const preacher = {
   planId: "bulk-pro", exerciseId: "preacher-curl-mechanical", dayId: "d6", setIndex: 1,
 };
 let vite, reduce, actions, initialState, findAttempt;
-let getPlan, getDay, getDays, getExercises, getCoreBlock, getCoreExercises, getProgress, getSummary, getCarryOver;
+let getPlan, getDay, getDays, getExercises, getCoreBlock, getCoreExercises, getProgress, getEvidence, getSummary, getCarryOver;
 let getAllExercises, buildCarryOver, hasCarryOver;
 let getWarnings, getBodyweightRow;
 before(async () => {
@@ -32,7 +32,7 @@ before(async () => {
     { getDayDetails: getDay, getDayDetailsByPlanId: getDays },
     { getExercisesForDay: getExercises, getExercisesByPlanId: getAllExercises },
     { getCoreBlockById: getCoreBlock, getCoreExercisesByIds: getCoreExercises },
-    { getWorkoutProgress: getProgress }, { getCycleSummary: getSummary },
+    { getWorkoutProgress: getProgress, getWorkoutEvidence: getEvidence }, { getCycleSummary: getSummary },
     { getLatestCarryOverFieldValue: getCarryOver, buildCarryOverSetValues: buildCarryOver,
       hasCarryOverValuesForExercise: hasCarryOver },
     { getMissingValueWarningSummary: getWarnings },
@@ -289,7 +289,7 @@ test("finished days stay editable within the current cycle without changing life
   } });
   cycle(state).dayLogs.d1.mainExerciseLogs[incline.exerciseId].closedAt = "closed-exercise";
   const original = freeze(state);
-  const beforeProgress = getProgress(cycle(state).dayLogs.d1, getDay("bulk-pro", "d1").exerciseIds);
+  const beforeProgress = getProgress(getEvidence(cycle(state), getDay("bulk-pro", "d1"), cycle(state).dayLogs.d1));
   const beforeSummary = getSummary({ cycle: cycle(state), dayDetailsList: getDays("bulk-pro") });
   const next = update(state, execution());
   assert.notEqual(next, state);
@@ -300,7 +300,7 @@ test("finished days stay editable within the current cycle without changing life
   assert.equal(nextSets[0], originalSets[0]); assert.equal(nextSets[1], originalSets[1]);
   const stripped = structuredClone(next); delete row(stripped).methodLog;
   assert.deepEqual(stripped, original);
-  assert.deepEqual(getProgress(cycle(next).dayLogs.d1, getDay("bulk-pro", "d1").exerciseIds), beforeProgress);
+  assert.deepEqual(getProgress(getEvidence(cycle(next), getDay("bulk-pro", "d1"), cycle(next).dayLogs.d1)), beforeProgress);
   assert.deepEqual(getSummary({ cycle: cycle(next), dayDetailsList: getDays("bulk-pro") }), beforeSummary);
   assert.equal(row(next).isDone, false);
 });
@@ -556,10 +556,9 @@ test("Cluster same checks the displayed KG against the addressed row at dispatch
 });
 
 test("Cluster entered accepts an independent or equal KG, including when same is unavailable", () => {
-  for (const weight of [undefined, null, "", "25.", "25,5", "-1", "1000", 25, "25"]) {
+  for (const weight of ["", "25.", "25,5", "-1", "1000", "25"]) {
     let state = clusterWorkout();
-    if (weight === undefined) delete row(state, cluster).weight;
-    else row(state, cluster).weight = weight;
+    row(state, cluster).weight = weight;
     reject(state, payload(state, assistance("same", "32.5"), cluster));
     state = update(state, assistance("entered", "32.5"), cluster);
     assert.deepEqual(row(state, cluster).methodLog.phases[burst].assistance, { mode: "entered", kg: "32.5" });
@@ -567,6 +566,16 @@ test("Cluster entered accepts an independent or equal KG, including when same is
       state = update(state, assistance("entered", "25"), cluster);
       assert.deepEqual(row(state, cluster).methodLog.phases[burst].assistance, { mode: "entered", kg: "25" });
     }
+  }
+});
+
+test("Cluster assistance requires a structurally readable base row", () => {
+  for (const weight of [undefined, null, 25]) {
+    const state = clusterWorkout();
+    if (weight === undefined) delete row(state, cluster).weight;
+    else row(state, cluster).weight = weight;
+    reject(state, payload(state, assistance("same", "25"), cluster));
+    reject(state, payload(state, assistance("entered", "32.5"), cluster));
   }
 });
 
@@ -728,7 +737,7 @@ test("Cluster evidence survives V2 reload alongside pilot and Core data without 
   delete row(stripped, cluster).methodLog;
   delete row(stripped, secondCluster).methodLog;
   assert.deepEqual(stripped, before);
-  const progress = (s) => getProgress(cycle(s).dayLogs.d5, getDay(cluster.planId, cluster.dayId).exerciseIds);
+  const progress = (s) => getProgress(getEvidence(cycle(s), getDay(cluster.planId, cluster.dayId), cycle(s).dayLogs.d5));
   const summary = (s) => getSummary({ cycle: cycle(s), dayDetailsList: getDays(cluster.planId) });
   assert.deepEqual(progress(state), progress(before));
   assert.deepEqual(summary(state), summary(before));
@@ -1401,7 +1410,7 @@ test("actual Push-up reducer preserves raw weight and workout evidence across le
   const toggle = { type: actions.SET_EXERCISE_SET_DONE, payload: { ...pushUp, isDone: true } };
   state = edit(state, toggle);
   const summary = (s) => getSummary({ cycle: cycle(s), dayDetailsList: getDays(pushUp.planId) });
-  const progress = (s) => getProgress(cycle(s).dayLogs.d5, getDay(pushUp.planId, "d5").exerciseIds);
+  const progress = (s) => getProgress(getEvidence(cycle(s), getDay(pushUp.planId, "d5"), cycle(s).dayLogs.d5));
   const confirmed = freeze(update(freeze(state), execution("performed", knee), pushUp));
   const restored = structuredClone(confirmed);
   delete row(restored, pushUp).methodLog;
@@ -1567,7 +1576,10 @@ test("Finish Day exempts only the real bound Push-up row and still warns about r
   day.coreBlockLog.coreExerciseLogs[core.id].sets[0].isDone = true;
   day.mainExerciseLogs["low-to-high-cable-fly"].sets[0].isDone = true;
   row(coreState, pushUp).isDone = true;
-  const input = (s) => ({ ...pushUp, cycle: cycle(s), dayLog: cycle(s).dayLogs.d5, coreExercises });
+  const input = (s) => ({
+    cycle: cycle(s), dayId: "d5",
+    evidence: getEvidence(cycle(s), getDay(pushUp.planId, pushUp.dayId), cycle(s).dayLogs.d5),
+  });
   const result = getWarnings(input(coreState));
   assert.equal(result.completedSetCount, 3);
   assert.equal(result.missingMainImportantCount, 4);
@@ -1577,21 +1589,20 @@ test("Finish Day exempts only the real bound Push-up row and still warns about r
   assert.equal(result.missingLoadCount, 2);
   assert.equal(result.hasMissingValueWarning, true);
 
-  for (const alter of [
-    (s) => { delete cycle(s).methodBindings; },
-    (s) => { cycle(s).methodBindings.exercises[pushUp.exerciseId].revision = 9; },
-    (s) => { cycle(s).dayLogs.d5.mainExerciseLogs[pushUp.exerciseId].exerciseId = "push-up"; },
-    (s) => { cycle(s).dayLogs.d5.dayId = "d6"; },
-    (s) => { row(s, pushUp).setIndex = 2; },
-    (s) => { row(s, pushUp).rir = null; },
+  for (const [alter, missingLoadCount, completedCount] of [
+    [(s) => { delete cycle(s).methodBindings; }, 2, 3],
+    [(s) => { cycle(s).methodBindings.exercises[pushUp.exerciseId].revision = 9; }, 2, 3],
+    [(s) => { cycle(s).dayLogs.d5.mainExerciseLogs[pushUp.exerciseId].exerciseId = "push-up"; }, 1, 2],
+    [(s) => { cycle(s).dayLogs.d5.dayId = "d6"; }, 0, 0],
+    [(s) => { row(s, pushUp).setIndex = 2; }, 1, 2],
+    [(s) => { row(s, pushUp).rir = null; }, 1, 2],
   ]) {
     const malformed = structuredClone(coreState);
     alter(malformed);
-    assert.equal(getWarnings(input(malformed)).missingMainLoadCount, 2);
+    const warnings = getWarnings(input(malformed));
+    assert.equal(warnings.missingMainLoadCount, missingLoadCount);
+    assert.equal(warnings.completedSetCount, completedCount);
   }
-  assert.equal(getWarnings({ ...input(coreState), planId: "cut-pro" }).missingMainLoadCount, 2);
-  assert.equal(getWarnings({ ...input(coreState), currentCycleNumber: 2 }).missingMainLoadCount, 2);
-  assert.equal(getWarnings({ ...input(coreState), dayLog: structuredClone(day) }).missingMainLoadCount, 2);
   const closed = finishDay(coreState, "d5");
   assert.equal(cycle(closed).dayLogs.d5.finishedAt, finishTime("d5"));
   assert.equal(cycle(closed).currentDayId, "d6");
