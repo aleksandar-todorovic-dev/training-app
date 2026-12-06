@@ -24,6 +24,7 @@ import {
 import { APP_ACTIONS } from "../state/appActions";
 import { useAppState } from "../state/useAppState";
 import AppShell from "../components/layout/AppShell";
+import WorkoutDataExports from "../components/system/WorkoutDataExports";
 import BackControl from "../components/common/BackControl";
 import GuardState from "../components/common/GuardState";
 import FirstStartSafetySheet from "../components/system/FirstStartSafetySheet";
@@ -420,6 +421,8 @@ function PlanOverview({ planId }) {
             {!currentDayUnavailable ? (
               <CycleProgress value={closedTrainingDays} total={totalTrainingDays} meta={meta} />
             ) : null}
+
+            {currentDayUnavailable ? <div className="mt-4"><WorkoutDataExports onlyWhenSaved /></div> : null}
 
             <Link
               to={displayedPrimaryCta.to}

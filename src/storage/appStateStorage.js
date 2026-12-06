@@ -9,6 +9,34 @@ export const WORKOUT_STORAGE_KEYS = Object.freeze({
 });
 const { v1, v2, reset, recoveryPrefix } = WORKOUT_STORAGE_KEYS;
 
+function* recoveryKeys(storage) {
+  for (let index = 0; index < storage.length; index += 1) {
+    const key = storage.key(index);
+    if (key?.startsWith(recoveryPrefix)) yield key;
+  }
+}
+
+function readAvailableRecord(storage, key) {
+  try { return storage.getItem(key); }
+  catch { return null; }
+}
+
+function captureResetRecords(storage, previous = []) {
+  const records = [...previous];
+  function capture(key) {
+    const raw = readAvailableRecord(storage, key);
+    if (raw !== null && !records.some((record) => record.key === key && record.raw === raw)) {
+      records.push({ key, raw });
+    }
+  }
+  capture(v2);
+  capture(v1);
+  try {
+    for (const key of recoveryKeys(storage)) capture(key);
+  } catch { /* Keep the sources that could be read. */ }
+  return records.length === previous.length ? previous : records;
+}
+
 /**
  * Web-only persistence session. Construction/hydration only reads storage.
  * Snapshot state is the last loaded state; live edits belong to the React reducer.
@@ -32,12 +60,15 @@ export function createAppStatePersistence({
     return snapshot;
   }
 
-  function load() {
+  function load(resetRecords) {
     let rawV2 = null;
     let rawV1 = null;
     try {
       const storage = getStorage();
-      if (storage.getItem(reset) !== null) return { mode: "reset-incomplete", token: null, rawV1, rawV2 };
+      if (storage.getItem(reset) !== null) {
+        return { mode: "reset-incomplete", token: null, rawV1, rawV2,
+          resetRecords: captureResetRecords(storage, resetRecords) };
+      }
       rawV2 = storage.getItem(v2);
       if (rawV2 === null) rawV1 = storage.getItem(v1);
       const selected = selectStoredAppState({ v1: rawV1, v2: rawV2 });
@@ -59,20 +90,24 @@ export function createAppStatePersistence({
 
   function adoptLoaded() {
     uncertainWrite = null;
-    // Replace rather than merge: old state/candidates must not leak into recovery.
-    const loaded = load();
+    // A blocked reload replaces the storage snapshot and keeps captured exports available.
+    const loaded = load(snapshot.resetRecords);
+    if (loaded.mode !== "ready" && snapshot.resetRecords && !loaded.resetRecords) {
+      loaded.resetRecords = snapshot.resetRecords;
+    }
     snapshot = { ...loaded, hasLoadedState: snapshot.hasLoadedState || loaded.mode === "ready",
       saveStatus: "saved", operationError: null };
     listeners.forEach((listener) => listener());
     return snapshot;
   }
 
-  function conflict(mode = "storage-conflict") {
-    publish({ mode, saveStatus: "conflict", operationError: null });
+  function conflict(mode = "storage-conflict", storage) {
+    publish({ mode, saveStatus: "conflict", operationError: null,
+      ...(mode === "reset-incomplete" && { resetRecords: captureResetRecords(storage, snapshot.resetRecords) }) });
     return false;
   }
   function checkToken(storage) {
-    if (storage.getItem(reset) !== null) return conflict("reset-incomplete");
+    if (storage.getItem(reset) !== null) return conflict("reset-incomplete", storage);
     const current = storage.getItem(v2);
     if (uncertainWrite !== null && current === uncertainWrite) {
       snapshot = { ...snapshot, token: current };
@@ -97,7 +132,7 @@ export function createAppStatePersistence({
     if (snapshot.mode !== "migration-pending") return snapshot;
     try {
       const storage = getStorage();
-      if (storage.getItem(reset) !== null) { conflict("reset-incomplete"); return snapshot; }
+      if (storage.getItem(reset) !== null) { conflict("reset-incomplete", storage); return snapshot; }
       if (storage.getItem(v2) !== null) return adoptLoaded();
       if (storage.getItem(v1) !== snapshot.rawV1) { conflict(); return snapshot; }
       const raw = JSON.stringify(snapshot.candidate);
@@ -142,17 +177,35 @@ export function createAppStatePersistence({
     if (snapshot.mode !== "recovery-required" || !snapshot.canRestoreLegacy) return snapshot;
     try {
       const storage = getStorage();
+      const original = snapshot.rawV2;
       if (!checkToken(storage)) return snapshot;
+      if (snapshot.token !== original) return adoptLoaded(); // Verified our earlier write after a failed readback.
       const legacyRaw = storage.getItem(v1);
+      if (legacyRaw !== snapshot.rawV1) { conflict(); return snapshot; }
       const selected = selectStoredAppState({ v1: legacyRaw, v2: null });
       if (selected.status !== "migration-pending") throw new Error("Legacy source unavailable");
-      const backupKey = `${recoveryPrefix}${newId()}`;
-      if (storage.getItem(backupKey) !== null) throw new Error("Backup key already exists");
-      storage.setItem(backupKey, snapshot.rawV2);
-      if (storage.getItem(backupKey) !== snapshot.rawV2) throw new Error("Backup verification failed");
+      const raw = JSON.stringify(selected.candidate);
+      let backupKey;
+      for (const key of recoveryKeys(storage)) {
+        if (key !== recoveryPrefix && readAvailableRecord(storage, key) === original) {
+          backupKey = key;
+          break;
+        }
+      }
+      if (backupKey === undefined) {
+        const id = newId();
+        if (!id) throw new Error("Backup identifier is missing");
+        backupKey = `${recoveryPrefix}${id}`;
+        // Recheck before creating a backup as well as before replacing V2.
+        if (!checkToken(storage)) return snapshot;
+        if (storage.getItem(v1) !== legacyRaw) { conflict(); return snapshot; }
+        if (storage.getItem(backupKey) !== null) throw new Error("Backup key already exists");
+        storage.setItem(backupKey, original);
+      }
+      if (storage.getItem(backupKey) !== original) throw new Error("Backup verification failed");
       if (!checkToken(storage)) return snapshot;
       if (storage.getItem(v1) !== legacyRaw) { conflict(); return snapshot; }
-      if (!writeVerified(storage, JSON.stringify(selected.candidate))) return snapshot;
+      if (!writeVerified(storage, raw)) return snapshot;
       return adoptLoaded();
     } catch {
       return publish({ operationError: "recovery-failed" });
@@ -181,11 +234,7 @@ export function createAppStatePersistence({
       // may have been removed or replaced by the interrupted operation.
       storage.setItem(reset, marker);
       if (storage.getItem(reset) !== marker) throw new Error("Reset marker not verified");
-      const removeKeys = [v1];
-      for (let index = 0; index < storage.length; index += 1) {
-        const key = storage.key(index);
-        if (key?.startsWith(recoveryPrefix)) removeKeys.push(key);
-      }
+      const removeKeys = [v1, ...recoveryKeys(storage)];
       for (const key of removeKeys) {
         storage.removeItem(key);
         if (storage.getItem(key) !== null) throw new Error("Reset removal not verified");
@@ -199,20 +248,38 @@ export function createAppStatePersistence({
       if (storage.getItem(reset) !== null) throw new Error("Reset marker not removed");
       return adoptLoaded();
     } catch {
-      let mode = "storage-conflict";
-      try { if (getStorage().getItem(reset) !== null) mode = "reset-incomplete"; }
-      catch { mode = "storage-unavailable"; }
-      return publish({ mode, operationError: "reset-failed" });
+      try {
+        const storage = getStorage();
+        if (storage.getItem(reset) !== null) {
+          return publish({ mode: "reset-incomplete", operationError: "reset-failed",
+            resetRecords: captureResetRecords(storage, snapshot.resetRecords) });
+        }
+        return publish({ mode: "storage-conflict", operationError: "reset-failed" });
+      } catch {
+        return publish({ mode: "storage-unavailable", operationError: "reset-failed" });
+      }
     }
   }
 
   function handleStorageEvent(event) {
-    if (![null, v2, reset].includes(event.key)) return;
+    const { key, newValue, storageArea } = event;
+    const resetIncomplete = snapshot.mode === "reset-incomplete";
+    const resetSourceChanged = resetIncomplete && (key === v1 || key?.startsWith(recoveryPrefix));
+    if (![null, v2, reset].includes(key) && !resetSourceChanged) return;
     try {
-      if (event.storageArea && event.storageArea !== getStorage()) return;
-      if (event.key === reset && event.newValue !== null) { conflict("reset-incomplete"); return; }
-      if (event.key === null || event.key === reset || event.newValue !== snapshot.token) conflict();
-    } catch { conflict(); }
+      const storage = getStorage();
+      if (storageArea && storageArea !== storage) return;
+      // Notifications may be queued from an earlier step of the reset.
+      if (storage.getItem(reset) !== null) {
+        if (!resetIncomplete) { conflict("reset-incomplete", storage); return; }
+        const resetRecords = captureResetRecords(storage, snapshot.resetRecords);
+        if (resetRecords !== snapshot.resetRecords) publish({ resetRecords });
+        return;
+      }
+      if (resetIncomplete || key === null || key === reset || newValue !== snapshot.token) conflict();
+    } catch {
+      if (!resetIncomplete) conflict();
+    }
   }
 
   return {

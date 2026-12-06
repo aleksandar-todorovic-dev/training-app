@@ -225,6 +225,32 @@ test("isolated Chrome: StrictMode hydration, migration, retry, recovery, reset a
       assert.equal(await first.evaluate(`Object.keys(localStorage).filter(k => k.startsWith(${JSON.stringify(recoveryPrefix)})).map(k => localStorage.getItem(k))[0]`), "broken-original");
       assert.equal(await read(first, v1), legacy);
     });
+    await t.test("external reset retains captured exports across notifications and requires explicit adoption", async () => {
+      const backup = `${recoveryPrefix}event-order`;
+      const original = await read(first, v2);
+      const empty = JSON.stringify({ version: 2, savedAt: "reset", state: { selectedPlanId: null, progressByPlan: {} } });
+      await first.evaluate(`localStorage.setItem(${JSON.stringify(backup)}, "retained"); localStorage.setItem(${JSON.stringify(reset)}, "initial");`);
+      await second.reload();
+      await second.wait("window.__qa.persistence.mode === 'reset-incomplete'");
+      const before = await second.evaluate("window.__qa.persistence.resetRecords");
+      assert.ok(before.some(({ key, raw }) => key === v2 && raw === original));
+      assert.ok(before.some(({ key, raw }) => key === v1 && raw === legacy));
+      assert.ok(before.some(({ key, raw }) => key === backup && raw === "retained"));
+      await first.evaluate(`localStorage.removeItem(${JSON.stringify(v1)}); localStorage.removeItem(${JSON.stringify(backup)}); localStorage.setItem(${JSON.stringify(v2)}, ${JSON.stringify(empty)});`);
+      await second.wait(`window.__qa.persistence.resetRecords.length===${before.length + 1}`);
+      assert.equal(await second.evaluate("window.__qa.persistence.mode"), "reset-incomplete");
+      assert.equal(await second.evaluate("Boolean(document.querySelector('#workout-content'))"), false);
+      await first.evaluate(`localStorage.setItem(${JSON.stringify(reset)}, "retry"); localStorage.removeItem(${JSON.stringify(reset)});`);
+      await second.wait("window.__qa.persistence.mode === 'storage-conflict'");
+      assert.deepEqual(await second.evaluate("window.__qa.persistence.resetRecords"), [...before, { key: v2, raw: empty }]);
+      assert.match(await second.evaluate("document.body.innerText"), /Export captured recovery copy/);
+      assert.deepEqual(await second.evaluate("window.__writes"), []);
+      await second.click("Load latest saved progress");
+      await second.wait("window.__qa.persistence.mode === 'ready'");
+      assert.equal(await second.evaluate("window.__qa.persistence.resetRecords === undefined"), true);
+      assert.deepEqual(await second.evaluate("window.__writes"), []);
+      await first.reload();
+    });
     await t.test("interrupted reset stays blocked and can finish without removing preferences", async () => {
       await first.evaluate("localStorage.setItem('training-app:v1:locale','en'); localStorage.setItem('training-app:v1:safety-acknowledged','true'); window.__failRemove=true; window.__qa.resetProgress()");
       await first.wait("window.__qa.persistence.mode === 'reset-incomplete'");
@@ -232,7 +258,7 @@ test("isolated Chrome: StrictMode hydration, migration, retry, recovery, reset a
       await first.evaluate("window.__failRemove=false");
       await first.click("Complete progress reset");
       await first.wait("window.__qa.persistence.mode === 'ready'");
-      assert.match(await first.evaluate("window.__confirmations.at(-1)"), /Permanently delete.*original record and recovery copies\? Export the original first/);
+      assert.match(await first.evaluate("window.__confirmations.at(-1)"), /Permanently delete.*Bulk Pro and Cut Pro.*recovery copies\?[\s\S]*Export any records/);
       assert.equal(await read(first, reset), null);
       assert.equal(await read(first, v1), null);
       assert.deepEqual(JSON.parse(await read(first, v2)).state, { selectedPlanId: null, progressByPlan: {} });
@@ -248,8 +274,8 @@ test("isolated Chrome: StrictMode hydration, migration, retry, recovery, reset a
         await first.click(locale === "en" ? "Start with empty progress" : "Počni bez sačuvanog napretka");
         await first.wait("window.__qa.persistence.mode === 'ready'");
         assert.match(await first.evaluate("window.__confirmations.at(-1)"), locale === "en"
-          ? /Permanently delete.*original record and recovery copies\? Export the original first/
-          : /Trajno obrisati.*izvorni zapis i rezervne kopije za oporavak\? Prvo izvezi izvorni zapis/);
+          ? /Permanently delete.*Bulk Pro and Cut Pro.*recovery copies\?[\s\S]*Export any records/
+          : /Trajno obrisati.*Bulk Pro i Cut Pro.*rezervne kopije\?[\s\S]*Pre potvrde izvezi zapise/);
         assert.deepEqual(JSON.parse(await read(first, v2)).state, { selectedPlanId: null, progressByPlan: {} });
         assert.equal(await read(first, backup), null);
         assert.equal(await read(first, v1), null);

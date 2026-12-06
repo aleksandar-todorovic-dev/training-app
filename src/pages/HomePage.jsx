@@ -9,13 +9,14 @@ import {
   Dumbbell,
   History,
   Repeat2,
-  RotateCcw,
   X,
 } from "lucide-react";
 
 import AppShell from "../components/layout/AppShell";
 import AppMark from "../components/brand/AppMark";
 import PlanCard from "../components/plans/PlanCard";
+import WorkoutDataExports from "../components/system/WorkoutDataExports";
+import WorkoutResetButton from "../components/system/WorkoutResetButton";
 import { plans } from "../data/plans";
 import { getDaysByPlanId } from "../data/days";
 import { useAppState } from "../state/useAppState";
@@ -174,7 +175,7 @@ function ActiveCycleEntry({ entry }) {
  */
 export default function HomePage() {
   const { t } = useTranslation();
-  const { state, resetProgress } = useAppState();
+  const { state } = useAppState();
   const [activeValueChipId, setActiveValueChipId] = useState(null);
 
   const activeValueChip = HOME_VALUE_CHIPS.find(
@@ -182,18 +183,6 @@ export default function HomePage() {
   );
   const activeCycleEntries = getActiveCycleEntries(state);
   const hasActiveCycles = activeCycleEntries.length > 0;
-
-  function handleResetLocalProgress() {
-    const shouldReset = window.confirm(
-      t("Permanently delete all local workout progress, the original record and recovery copies? Export the original first if you want to keep it. This cannot be undone. Your language and safety preferences will be kept."),
-    );
-
-    if (!shouldReset) {
-      return;
-    }
-
-    resetProgress();
-  }
 
   function handleValueChipClick(chipId) {
     setActiveValueChipId((currentChipId) =>
@@ -356,13 +345,9 @@ export default function HomePage() {
           </div>
         </section>
 
-        <div className="border-t border-[#232A31] pt-3">
-          <button
-            type="button"
-            className="mx-auto flex min-h-9 items-center justify-center gap-2 rounded-lg px-3 text-xs font-medium text-[#7E8994] transition-colors hover:text-[#98A2AC]"
-            onClick={handleResetLocalProgress}
-          >
-            <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />{t("Reset local progress")}</button>
+        <div className="flex flex-col gap-2 border-t border-[#232A31] pt-3">
+          <WorkoutDataExports onlyWhenSaved />
+          <WorkoutResetButton label="Reset local progress" utility />
         </div>
       </div>
     </AppShell>

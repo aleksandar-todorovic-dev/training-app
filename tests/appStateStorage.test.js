@@ -13,8 +13,13 @@ function storage(initial = {}) {
   const values = new Map(Object.entries(initial));
   const calls = [];
   const store = {
-    values, calls, fault: () => {}, afterSet: () => {},
-    getItem(key) { calls.push(["get", key]); store.fault("get", key); return values.get(key) ?? null; },
+    values, calls, fault: () => {}, afterSet: () => {}, afterGet: () => {},
+    getItem(key) {
+      calls.push(["get", key]); store.fault("get", key);
+      const value = values.get(key) ?? null;
+      store.afterGet(key, value);
+      return value;
+    },
     setItem(key, value) {
       calls.push(["set", key, value]); store.fault("set", key); values.set(key, value); store.afterSet(key, value);
     },
@@ -205,6 +210,118 @@ test("recovery rechecks the original after backup instead of overwriting concurr
   assert.equal(store.values.get(v2), raw(2, "cut-pro"));
 });
 
+test("a new session reuses the exact backup after a failed restore and leaves all copies intact", () => {
+  const original = " \r\n{ future: č }\r\n";
+  const different = `${recoveryPrefix}different`;
+  const store = storage({ [v1]: raw(1, "bulk-pro"), [v2]: original, [different]: original.trim() });
+  store.fault = (op, key) => { if (op === "set" && key === v2) throw Error("quota"); };
+  assert.equal(session(store).restoreLegacy().operationError, "recovery-failed");
+  assert.equal(store.values.get(v2), original);
+  const exact = `${recoveryPrefix}test-1`;
+  assert.equal(store.values.get(exact), original);
+  store.fault = (op, key) => {
+    if (op === "set" && key.startsWith(recoveryPrefix)) throw Error("quota for a new copy");
+  };
+  store.calls.length = 0;
+  const recovered = session(store).restoreLegacy();
+  assert.equal(recovered.mode, "ready");
+  assert.equal(recovered.state.selectedPlanId, "bulk-pro");
+  assert.deepEqual(writes(store).map(([op, key]) => [op, key]), [["set", v2]]);
+  assert.equal(store.values.get(exact), original);
+  assert.equal(store.values.get(different), original.trim());
+});
+
+test("unreadable, differently keyed and content-mismatched copies never replace a verified backup", () => {
+  const original = "broken";
+  const unreadable = `${recoveryPrefix}unreadable`;
+  const different = `${recoveryPrefix}different`;
+  const store = storage({ [v1]: raw(1), [v2]: original, [unreadable]: original,
+    [different]: "other", [recoveryPrefix]: original, unrelated: original });
+  store.fault = (op, key) => {
+    if (op === "get" && key === unreadable) throw Error("unreadable");
+    if (op === "set" && key.startsWith(recoveryPrefix)) throw Error("quota");
+  };
+  assert.equal(session(store).restoreLegacy().operationError, "recovery-failed");
+  assert.equal(store.values.get(v2), original);
+  store.fault = (op, key) => { if (op === "get" && key === unreadable) throw Error("unreadable"); };
+  const recovered = session(store).restoreLegacy();
+  assert.equal(recovered.mode, "ready");
+  assert.equal(store.values.get(`${recoveryPrefix}test-1`), original);
+  assert.equal(store.values.get(different), "other");
+});
+
+for (const [caseName, mutate, mode] of [
+  ["missing backup", (s, backup) => s.values.delete(backup), "recovery-required"],
+  ["replaced backup", (s, backup) => s.values.set(backup, "different"), "recovery-required"],
+  ["unreadable backup", (s, backup) => {
+    s.fault = (op, key) => { if (op === "get" && key === backup) throw Error("unreadable"); };
+  }, "recovery-required"],
+  ["changed V1", (s) => s.values.set(v1, raw(1, "cut-pro")), "storage-conflict"],
+  ["changed V2", (s) => s.values.set(v2, raw(2, "cut-pro")), "storage-conflict"],
+  ["new reset marker", (s) => s.values.set(reset, "other-tab"), "reset-incomplete"],
+]) {
+  test(`restore aborts if a candidate backup read is followed by ${caseName}`, () => {
+    const key = `${recoveryPrefix}older`;
+    const store = storage({ [v2]: "broken", [v1]: raw(1), [key]: "broken" });
+    const value = session(store);
+    const changeAfterFirstRead = mode === "recovery-required";
+    store.afterGet = (name) => {
+      if (name !== key) return;
+      if (changeAfterFirstRead || store.calls.filter(([op, k]) => op === "get" && k === key).length === 2) {
+        store.afterGet = () => {};
+        mutate(store, key);
+      }
+    };
+    assert.equal(value.restoreLegacy().mode, mode);
+    assert.deepEqual(writes(store), []);
+    if (mode === "recovery-required") assert.equal(value.getSnapshot().operationError, "recovery-failed");
+  });
+}
+
+test("interrupted reset lists all readable surviving records without adopting them or writing", () => {
+  const emptyBackup = `${recoveryPrefix}empty`;
+  const blocked = `${recoveryPrefix}unreadable`;
+  const original = "broken\r\nč";
+  const store = storage({ [reset]: "interrupted", [v2]: original, [v1]: raw(1), [emptyBackup]: "",
+    [blocked]: original, [locale]: "sr-Latn", [safety]: "true" });
+  store.fault = (op, key) => { if (op === "get" && key === blocked) throw Error("unreadable"); };
+  const first = session(store);
+  assert.equal(first.getSnapshot().mode, "reset-incomplete");
+  assert.deepEqual(first.getSnapshot().resetRecords, [
+    { key: v2, raw: original }, { key: v1, raw: raw(1) }, { key: emptyBackup, raw: "" },
+  ]);
+  assert.equal(first.exportOriginal(), null);
+  assert.equal(first.exportMemory(state()), null);
+  assert.equal(first.canEdit(), false);
+  assert.deepEqual(writes(store), []);
+});
+
+test("restore refuses a V1 source replaced before the user confirms", () => {
+  const store = storage({ [v1]: raw(1, "bulk-pro"), [v2]: "broken" });
+  const value = session(store);
+  store.values.set(v1, raw(1, "cut-pro"));
+  assert.equal(value.restoreLegacy().mode, "storage-conflict");
+  assert.deepEqual(writes(store), []);
+});
+
+test("a restore retry verifies an earlier write when only its readback failed", () => {
+  const store = storage({ [v1]: raw(1, "cut-pro"), [v2]: "broken" });
+  const value = session(store);
+  store.afterSet = (key) => {
+    if (key === v2) store.fault = (op, name) => {
+      if (op === "get" && name === v2) throw Error("readback failed");
+    };
+  };
+  assert.equal(value.restoreLegacy().operationError, "recovery-failed");
+  assert.equal(store.values.get(v2), raw(2, "cut-pro"));
+  store.fault = () => {};
+  store.calls.length = 0;
+  assert.equal(value.restoreLegacy().mode, "ready");
+  assert.equal(value.getSnapshot().state.selectedPlanId, "cut-pro");
+  assert.equal(store.values.get(`${recoveryPrefix}test-1`), "broken");
+  assert.deepEqual(writes(store), []);
+});
+
 test("a stale session cannot reset newer progress saved by an independent session", () => {
   const store = storage({ [v1]: raw(1), [v2]: raw(), [`${recoveryPrefix}old`]: "backup" });
   const stale = session(store);
@@ -376,6 +493,56 @@ test("external V2/reset events latch protection while locale and unrelated stora
   value.handleStorageEvent({ key: v2, newValue: raw() });
   assert.equal(value.getSnapshot().mode, "storage-conflict");
   value.reload();
+  store.values.set(reset, "pending");
   value.handleStorageEvent({ key: reset, newValue: "pending" });
   assert.equal(value.getSnapshot().mode, "reset-incomplete");
+});
+
+test("a blocked reset keeps every captured version across events until explicit successful adoption", () => {
+  const backup = `${recoveryPrefix}before-reset`;
+  const original = raw(2, "bulk-pro");
+  const legacy = raw(1, "cut-pro");
+  const store = storage({ [reset]: "before", [v2]: original, [v1]: legacy, [backup]: " original č\r\n" });
+  const value = session(store);
+  const captured = value.getSnapshot().resetRecords;
+  const emit = (key, newValue) => value.handleStorageEvent({ key, newValue, storageArea: store });
+
+  store.values.delete(v1);
+  store.values.delete(backup);
+  store.values.set(v2, raw());
+  emit(v2, raw());
+  assert.equal(value.getSnapshot().mode, "reset-incomplete");
+  const expected = [...captured, { key: v2, raw: raw() }];
+  assert.deepEqual(value.getSnapshot().resetRecords, expected);
+  assert.equal(captured.length, 3);
+
+  store.values.set(reset, "restarted");
+  // Delivery of an older removal event cannot override the marker currently stored.
+  emit(reset, null);
+  emit(reset, "restarted");
+  assert.deepEqual(value.getSnapshot().resetRecords, expected);
+  store.values.set(backup, "");
+  emit(backup, "");
+  expected.push({ key: backup, raw: "" });
+  assert.deepEqual(value.getSnapshot().resetRecords, expected);
+  assert.deepEqual(value.reload().resetRecords, expected);
+  assert.equal(value.canEdit(), false);
+
+  store.values.delete(reset);
+  store.values.delete(backup);
+  emit(reset, null);
+  assert.equal(value.getSnapshot().mode, "storage-conflict");
+  assert.deepEqual(value.getSnapshot().resetRecords, expected);
+  assert.equal(value.canEdit(), false);
+  assert.equal(value.save(state("bulk-pro")), false);
+  assert.equal(value.resetProgress().mode, "storage-conflict");
+  assert.deepEqual(writes(store), []);
+
+  store.fault = () => { throw Error("temporary outage"); };
+  assert.deepEqual(value.reload().resetRecords, expected);
+  assert.equal(value.getSnapshot().mode, "storage-unavailable");
+  store.fault = () => {};
+  assert.equal(value.reload().mode, "ready");
+  assert.equal(value.getSnapshot().resetRecords, undefined);
+  assert.deepEqual(writes(store), []);
 });

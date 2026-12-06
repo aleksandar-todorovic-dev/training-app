@@ -17,6 +17,7 @@ import AppShell from "../components/layout/AppShell";
 import BackControl from "../components/common/BackControl";
 import GuardState from "../components/common/GuardState";
 import WorkoutRecordNotice from "../components/common/WorkoutRecordNotice";
+import WorkoutDataExports from "../components/system/WorkoutDataExports";
 import DayCard from "../components/cycle/DayCard";
 import CycleHeader from "../components/cycle/CycleHeader";
 
@@ -314,7 +315,9 @@ export default function CyclePage() {
         primaryLabel={t("Go to plan overview")}
         secondaryTo="/"
         secondaryLabel={t("Back to home")}
-      />
+      >
+        <WorkoutDataExports onlyWhenSaved />
+      </GuardState>
     );
   }
 

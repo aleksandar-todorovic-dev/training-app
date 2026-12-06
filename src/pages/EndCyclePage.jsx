@@ -10,6 +10,7 @@ import AppShell from "../components/layout/AppShell";
 import BackControl from "../components/common/BackControl";
 import GuardState from "../components/common/GuardState";
 import WorkoutRecordNotice from "../components/common/WorkoutRecordNotice";
+import WorkoutDataExports from "../components/system/WorkoutDataExports";
 import PrimaryButton from "../components/common/PrimaryButton";
 import SecondaryButton from "../components/common/SecondaryButton";
 
@@ -215,7 +216,9 @@ export default function EndCyclePage() {
         primaryLabel={t("Back to cycle")}
         secondaryTo={`/plan/${planId}`}
         secondaryLabel={t("View plan")}
-      />
+      >
+        <WorkoutDataExports onlyWhenSaved />
+      </GuardState>
     );
   }
 
