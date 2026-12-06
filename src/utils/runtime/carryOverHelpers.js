@@ -1,5 +1,6 @@
 import { resolveCycleMethodBinding } from "./advancedMethodContextHelpers.js";
-import { getApplicableMethodRow, getEarlierCycleNumbers } from "./advancedMethodHistoryHelpers.js";
+import { getApplicableMethodRow } from "./advancedMethodHistoryHelpers.js";
+import { getEarlierCycleNumbers } from "./cycleHistoryHelpers.js";
 import {
   isPreacherMechanicalAddress, isPreacherMechanicalDefinition, isPushUpMechanicalAddress, isPushUpMechanicalDefinition,
 } from "./advancedMethodValidation.js";
@@ -25,7 +26,7 @@ function findMechanicalCarryOverValues(context, catalog) {
   const values = { weight: "", reps: "", rir: "" };
   if (setIndex !== 1) return values;
 
-  for (const number of getEarlierCycleNumbers(cycles, currentCycleNumber)) {
+  for (const number of context.earlierCycleNumbers ?? getEarlierCycleNumbers(cycles, currentCycleNumber)) {
     const previous = cycles[number];
     const definition = resolveMechanicalDefinition(previous, number, context, matches, catalog);
     if (!definition) continue;
@@ -41,25 +42,22 @@ function findMechanicalCarryOverValues(context, catalog) {
 }
 
 /**
- * Finds the latest valid logged value for one exercise set field from previous cycles.
+ * Finds the latest nonblank value for each requested field of a performed set.
  *
  * Runtime note:
  * Carry-over reads previous cycles only. It copies field values from performed
  * sets, but never carries over completion state.
  */
-function getLatestOrdinaryCarryOverFieldValue({
+function findOrdinaryCarryOverValues({
   cycles,
   currentCycleNumber,
+  earlierCycleNumbers = getEarlierCycleNumbers(cycles, currentCycleNumber),
   dayId,
   exerciseId,
   setIndex,
-  field,
-}) {
-  for (
-    let cycleNumber = currentCycleNumber - 1;
-    cycleNumber >= 1;
-    cycleNumber -= 1
-  ) {
+}, fields) {
+  const values = Object.fromEntries(fields.map((field) => [field, ""]));
+  for (const cycleNumber of earlierCycleNumbers) {
     const previousSet = cycles?.[cycleNumber]?.dayLogs?.[
       dayId
     ]?.mainExerciseLogs?.[exerciseId]?.sets?.find(
@@ -70,21 +68,21 @@ function getLatestOrdinaryCarryOverFieldValue({
       continue;
     }
 
-    const value = previousSet[field];
-
-    if (typeof value === "string" && value.trim() !== "") {
-      return value;
+    for (const field of fields) {
+      const value = previousSet[field];
+      if (values[field] === "" && typeof value === "string" && value.trim() !== "") values[field] = value;
     }
+    if (fields.every((field) => values[field] !== "")) break;
   }
 
-  return "";
+  return values;
 }
 
 export function getLatestCarryOverFieldValue(context, catalog) {
   const { field } = context;
   if (!CARRY_OVER_FIELDS.includes(field)) return "";
   const values = findMechanicalCarryOverValues(context, catalog);
-  return values ? values[field] : getLatestOrdinaryCarryOverFieldValue(context);
+  return (values ?? findOrdinaryCarryOverValues(context, [field]))[field];
 }
 
 /**
@@ -95,9 +93,7 @@ export function getLatestCarryOverFieldValue(context, catalog) {
  * useful previous value.
  */
 export function buildCarryOverSetValues(context, catalog) {
-  return findMechanicalCarryOverValues(context, catalog) ?? Object.fromEntries(CARRY_OVER_FIELDS.map((field) =>
-    [field, getLatestOrdinaryCarryOverFieldValue({ ...context, field })],
-  ));
+  return findMechanicalCarryOverValues(context, catalog) ?? findOrdinaryCarryOverValues(context, CARRY_OVER_FIELDS);
 }
 
 /**
@@ -108,9 +104,9 @@ export function buildCarryOverSetValues(context, catalog) {
  * It reads previous cycles only and treats partial previous data as valid.
  */
 export function hasCarryOverValuesForExercise(context, catalog) {
-  const { currentCycleNumber, setCount } = context;
+  const { cycles, currentCycleNumber, setCount } = context;
   if (
-    !Number.isInteger(currentCycleNumber) ||
+    !Number.isSafeInteger(currentCycleNumber) ||
     currentCycleNumber <= 1 ||
     !Number.isInteger(setCount) ||
     setCount <= 0
@@ -118,15 +114,10 @@ export function hasCarryOverValuesForExercise(context, catalog) {
     return false;
   }
 
+  const earlierCycleNumbers = getEarlierCycleNumbers(cycles, currentCycleNumber);
   for (let setIndex = 1; setIndex <= setCount; setIndex += 1) {
-    const setContext = { ...context, setIndex };
-    const values = findMechanicalCarryOverValues(setContext, catalog);
-    const hasFieldValue = CARRY_OVER_FIELDS.some((field) =>
-      (values ? values[field] : getLatestOrdinaryCarryOverFieldValue({ ...setContext, field })) !== "",
-    );
-    if (hasFieldValue) {
-      return true;
-    }
+    const values = buildCarryOverSetValues({ ...context, earlierCycleNumbers, setIndex }, catalog);
+    if (CARRY_OVER_FIELDS.some((field) => values[field] !== "")) return true;
   }
 
   return false;

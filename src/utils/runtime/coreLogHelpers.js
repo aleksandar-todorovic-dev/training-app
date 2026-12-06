@@ -1,4 +1,5 @@
 import { buildCoreCarryOverSetValues } from "./coreCarryOverHelpers";
+import { getEarlierCycleNumbers } from "./cycleHistoryHelpers.js";
 
 /**
  * Builds prescribed runtime set rows for one core exercise.
@@ -15,12 +16,14 @@ export function buildInitialCoreSetRows(coreExercise, carryOverContext = {}) {
     Number.isInteger(coreExercise?.setCount) && coreExercise.setCount > 0;
 
   const setCount = hasValidSetCount ? coreExercise.setCount : 0;
+  const { cycles, currentCycleNumber, earlierCycleNumbers = getEarlierCycleNumbers(cycles, currentCycleNumber) } = carryOverContext;
 
   return Array.from({ length: setCount }, (_, index) => {
     const setIndex = index + 1;
 
     const carryOverValues = buildCoreCarryOverSetValues({
       ...carryOverContext,
+      earlierCycleNumbers,
       coreExerciseId: coreExercise.id,
       setIndex,
     });
@@ -68,10 +71,12 @@ export function buildInitialCoreExerciseLogs(
   coreExercises = [],
   carryOverContext = {},
 ) {
+  const { cycles, currentCycleNumber } = carryOverContext;
+  const history = { ...carryOverContext, earlierCycleNumbers: getEarlierCycleNumbers(cycles, currentCycleNumber) };
   return coreExercises.reduce((logs, coreExercise) => {
     const coreExerciseLog = buildInitialCoreExerciseLog(
       coreExercise,
-      carryOverContext,
+      history,
     );
 
     if (!coreExerciseLog) {
@@ -105,7 +110,7 @@ export function buildInitialCoreBlockLog(
     coreBlockId: coreBlock.id,
     coreExerciseLogs: buildInitialCoreExerciseLogs(
       coreExercises,
-      carryOverContext,
+      { ...carryOverContext, coreBlockId: coreBlock.id },
     ),
     closedAt: null,
   };

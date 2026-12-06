@@ -1,95 +1,53 @@
+import { getDayDetails } from "../../data/dayDetails/index.js";
+import { getPlanById } from "../../data/plans/index.js";
+import { getEarlierCycleNumbers } from "./cycleHistoryHelpers.js";
+import { getAssignedCoreBlock, getOwnedCoreLog, isCoreFieldApplicable, readCoreExercise } from "./workoutContext.js";
+
 const CORE_CARRY_OVER_FIELDS = ["load", "reps", "time", "rir"];
 
-/**
- * Finds the latest valid logged value for one core set field from previous cycles.
- *
- * Runtime note:
- * Core carry-over reads previous cycles only. It copies field values from
- * performed core sets, but never carries over completion or closed state.
- */
-export function getLatestCoreCarryOverFieldValue({
+// Use the same ownership and row rules as the runtime reader. A historical
+// exercise can contribute a performed row even if its scaffold is incomplete.
+function findCoreCarryOverValues({
+  planId,
   cycles,
   currentCycleNumber,
+  earlierCycleNumbers = getEarlierCycleNumbers(cycles, currentCycleNumber),
   dayId,
+  coreBlockId,
   coreExerciseId,
   setIndex,
-  field,
-}) {
-  if (!CORE_CARRY_OVER_FIELDS.includes(field)) {
-    return "";
-  }
+}, fields) {
+  const values = Object.fromEntries(fields.map((field) => [field, ""]));
+  const plan = getPlanById(planId);
+  if (!earlierCycleNumbers.length || !plan?.dayOrder.includes(dayId)) return values;
+  const block = getAssignedCoreBlock(getDayDetails(planId, dayId), coreBlockId);
+  if (!block) return values;
 
-  for (
-    let cycleNumber = currentCycleNumber - 1;
-    cycleNumber >= 1;
-    cycleNumber -= 1
-  ) {
-    const previousSet = cycles?.[cycleNumber]?.dayLogs?.[
-      dayId
-    ]?.coreBlockLog?.coreExerciseLogs?.[coreExerciseId]?.sets?.find(
-      (set) => set.setIndex === setIndex,
-    );
+  for (const cycleNumber of earlierCycleNumbers) {
+    const cycle = cycles[cycleNumber];
+    if (cycle?.planId !== planId || cycle.cycleNumber !== cycleNumber ||
+        !cycle.dayLogs || !Object.hasOwn(cycle.dayLogs, dayId)) continue;
+    const dayLog = cycle.dayLogs[dayId];
+    if (dayLog?.dayId !== dayId) continue;
+    const coreLog = getOwnedCoreLog(dayLog, block);
+    if (!coreLog) continue;
+    const record = readCoreExercise(block, coreLog, coreExerciseId);
+    const previousSet = record?.rows.find((row) => row.setIndex === setIndex);
+    if (!previousSet?.isDone) continue;
 
-    if (!previousSet?.isDone) {
-      continue;
+    const applicableFields = fields.filter((field) => isCoreFieldApplicable(record.exercise, field));
+    for (const field of applicableFields) {
+      if (values[field] === "" && previousSet[field].trim() !== "") values[field] = previousSet[field];
     }
-
-    const value = previousSet[field];
-
-    if (typeof value === "string" && value.trim() !== "") {
-      return value;
-    }
+    if (applicableFields.every((field) => values[field] !== "")) break;
   }
-
-  return "";
+  return values;
 }
 
-/**
- * Builds carry-over values for one new prescribed core set row.
- *
- * Runtime note:
- * Values are copied field-by-field so one missing value does not erase another
- * useful previous value.
- */
-export function buildCoreCarryOverSetValues({
-  cycles,
-  currentCycleNumber,
-  dayId,
-  coreExerciseId,
-  setIndex,
-}) {
-  return {
-    load: getLatestCoreCarryOverFieldValue({
-      cycles,
-      currentCycleNumber,
-      dayId,
-      coreExerciseId,
-      setIndex,
-      field: "load",
-    }),
-    reps: getLatestCoreCarryOverFieldValue({
-      cycles,
-      currentCycleNumber,
-      dayId,
-      coreExerciseId,
-      setIndex,
-      field: "reps",
-    }),
-    time: getLatestCoreCarryOverFieldValue({
-      cycles,
-      currentCycleNumber,
-      dayId,
-      coreExerciseId,
-      setIndex,
-      field: "time",
-    }),
-    rir: getLatestCoreCarryOverFieldValue({
-      cycles,
-      currentCycleNumber,
-      dayId,
-      coreExerciseId,
-      setIndex,
-      field: "rir",
-    }),
-  };
+export function getLatestCoreCarryOverFieldValue({ field, ...context }) {
+  return CORE_CARRY_OVER_FIELDS.includes(field) ? findCoreCarryOverValues(context, [field])[field] : "";
+}
+
+export function buildCoreCarryOverSetValues(context) {
+  return findCoreCarryOverValues(context, CORE_CARRY_OVER_FIELDS);
 }

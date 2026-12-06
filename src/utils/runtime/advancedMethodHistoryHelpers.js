@@ -1,11 +1,14 @@
 import { knownDropsetProtocols } from "../../data/advancedMethods/definitions.js";
 import { resolveCycleMethodBinding } from "./advancedMethodContextHelpers.js";
 import { deriveMethodState, getApplicableSetIndexes } from "./advancedMethodHelpers.js";
+import { getEarlierCycleNumbers } from "./cycleHistoryHelpers.js";
 import {
   isMechanicalMethodType, isPlainRecord, isPreacherMechanicalAddress, isPreacherMechanicalCandidate,
   isPreacherMechanicalDefinition, isPushUpMechanicalAddress, isPushUpMechanicalCandidate,
   isPushUpMechanicalDefinition, isValidMechanicalBaseRow, validateMethodLog,
 } from "./advancedMethodValidation.js";
+
+export { getEarlierCycleNumbers };
 
 const DROP_METRICS = ["loadKg", "reps"];
 const hasDropMetrics = (metrics) => Array.isArray(metrics) && metrics.length === DROP_METRICS.length &&
@@ -75,13 +78,6 @@ export function getBoundPushUpBodyweightRow(context) {
   if (resolved.status !== "resolved" || !isPushUpMechanicalDefinition(resolved.definition)) return null;
   const { cycle, dayId, exerciseId } = context;
   return getApplicableMethodRow(cycle, resolved.definition, dayId, exerciseId, 1);
-}
-
-export function getEarlierCycleNumbers(cycles, currentCycleNumber) {
-  return Object.keys(cycles).filter((key) => {
-    const number = Number(key);
-    return String(number) === key && Number.isSafeInteger(number) && number > 0 && number < currentCycleNumber;
-  }).map(Number).sort((a, b) => b - a);
 }
 
 /**

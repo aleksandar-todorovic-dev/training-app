@@ -1,4 +1,5 @@
 import { buildInitialExerciseLog } from "./exerciseLogHelpers";
+import { getEarlierCycleNumbers } from "./cycleHistoryHelpers.js";
 
 /**
  * Builds the main exercise log map for a day.
@@ -11,8 +12,10 @@ export function buildInitialMainExerciseLogs(
   exercises = [],
   carryOverContext = {},
 ) {
+  const { cycles, currentCycleNumber } = carryOverContext;
+  const history = { ...carryOverContext, earlierCycleNumbers: getEarlierCycleNumbers(cycles, currentCycleNumber) };
   return exercises.reduce((logs, exercise) => {
-    const exerciseLog = buildInitialExerciseLog(exercise, carryOverContext);
+    const exerciseLog = buildInitialExerciseLog(exercise, history);
 
     if (!exerciseLog) {
       return logs;
