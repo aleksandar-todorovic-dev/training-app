@@ -19,7 +19,7 @@ import {
 import { getCoreBlockStatus } from "../utils/runtime/coreStatusHelpers";
 import { getCoreBlockEvidence } from "../utils/runtime/workoutProgressHelpers";
 
-function getCorePageState({ dayMode, core }) {
+function getCorePageState({ dayMode, isSaveUnconfirmed, core }) {
   if (core.unavailable || dayMode === "inactive") {
     return { label: core.unavailable ? "Unavailable" : "Read-only workout", className: "text-[#AAB2BA]" };
   }
@@ -32,7 +32,7 @@ function getCorePageState({ dayMode, core }) {
 
   if (dayMode === "finished") {
     return {
-      label: "Saved log",
+      label: isSaveUnconfirmed ? "Closed" : "Saved log",
       className: "text-[#79C89A]",
     };
   }
@@ -92,7 +92,7 @@ export default function CorePage() {
   const { t } = useTranslation();
   const { planId, dayId, coreId } = useParams();
   const navigate = useNavigate();
-  const { state, dispatch, isWorkoutBlocked, workoutSession } = useAppState();
+  const { state, dispatch, isSaveUnconfirmed, isWorkoutBlocked, workoutSession } = useAppState();
 
   const plan = getPlanById(planId);
   const dayDetails = getDayDetails(planId, dayId);
@@ -212,7 +212,7 @@ export default function CorePage() {
     );
   }
 
-  const corePageState = getCorePageState({ dayMode, core });
+  const corePageState = getCorePageState({ dayMode, isSaveUnconfirmed, core });
 
   return (
     <AppShell>
@@ -263,6 +263,7 @@ export default function CorePage() {
           coreBlock={coreBlock}
           core={core}
           dayMode={dayMode}
+          isSaveUnconfirmed={isSaveUnconfirmed}
           isReadOnly={isReadOnly}
           canCloseBlock={canCloseBlock}
           key={JSON.stringify([workoutSession, planId, currentCycleNumber, dayId, coreId])}

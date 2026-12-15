@@ -45,7 +45,7 @@ function buildStaticExerciseRows(exercise) {
   }));
 }
 
-function getExerciseState({ dayMode, record, recordUnavailable }) {
+function getExerciseState({ dayMode, isSaveUnconfirmed, record, recordUnavailable }) {
   if (recordUnavailable || dayMode === "inactive") {
     return { label: recordUnavailable ? "Unavailable" : "Read-only workout", className: "text-[#AAB2BA]" };
   }
@@ -58,7 +58,7 @@ function getExerciseState({ dayMode, record, recordUnavailable }) {
 
   if (dayMode === "finished") {
     return {
-      label: "Saved log",
+      label: isSaveUnconfirmed ? "Closed" : "Saved log",
       className: "text-[#79C89A]",
     };
   }
@@ -103,7 +103,7 @@ export default function ExercisePage() {
   const { t } = useTranslation();
   const { planId, dayId, exerciseId } = useParams();
   const navigate = useNavigate();
-  const { state, dispatch, isWorkoutBlocked, workoutSession } = useAppState();
+  const { state, dispatch, isSaveUnconfirmed, isWorkoutBlocked, workoutSession } = useAppState();
 
   const plan = getPlanById(planId);
   const dayDetails = getDayDetails(planId, dayId);
@@ -315,7 +315,7 @@ export default function ExercisePage() {
     );
   }
 
-  const exerciseState = getExerciseState({ dayMode, record, recordUnavailable });
+  const exerciseState = getExerciseState({ dayMode, isSaveUnconfirmed, record, recordUnavailable });
 
   return (
     <AppShell>
@@ -356,6 +356,7 @@ export default function ExercisePage() {
           prescribedSetCount={record?.setCount ?? exercise.setCount}
           hasPreviousValues={hasPreviousValues}
           dayMode={dayMode}
+          isSaveUnconfirmed={isSaveUnconfirmed}
           isClosed={Boolean(exerciseLog?.closedAt)}
           onToggleSetDone={handleToggleSetDone}
           onUpdateSetField={handleUpdateSetField}

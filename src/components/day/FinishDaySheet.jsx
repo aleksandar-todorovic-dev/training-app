@@ -32,6 +32,7 @@ export default function FinishDaySheet({
   hasUnavailableRecord = false,
   missingValueWarningSummary,
   isPersistenceAvailable = true,
+  saveStatus,
   onClose,
   onConfirmFinish,
 }) {
@@ -209,6 +210,10 @@ export default function FinishDaySheet({
       </div>
 
       <footer className={UI_SHEET_FOOTER}>
+        {saveStatus && <p role="status" className="mb-2 text-sm text-[#E2D0AB]">
+          {t(saveStatus === "failed" ? "Not saved. You can keep logging in this tab."
+            : saveStatus === "pending" ? "Saving… Keep this tab open." : "Saved in this browser")}
+        </p>}
         <PrimaryButton
           disabled={!isPresent}
           onClick={onConfirmFinish}

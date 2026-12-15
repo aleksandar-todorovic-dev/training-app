@@ -213,7 +213,7 @@ export default function CyclePage() {
   const currentRhythmItemRef = useRef(null);
   const shouldReduceMotion = useReducedMotion();
 
-  const { state } = useAppState();
+  const { state, isSaveUnconfirmed } = useAppState();
   const plan = getPlanById(planId);
   const days = getDaysByPlanId(planId);
 
@@ -584,7 +584,7 @@ export default function CyclePage() {
                 id="closed-days-title"
                 className="text-base font-semibold tracking-[-0.025em] text-[#DDE1DD]"
               >{t("Closed days")}</h2>
-              <p className="text-xs font-semibold text-[#68737D] tabular-nums">{t("{value0} saved", { value0: completedDays.length })}</p>
+              <p className="text-xs font-semibold text-[#68737D] tabular-nums">{isSaveUnconfirmed ? completedDays.length : t("{value0} saved", { value0: completedDays.length })}</p>
             </div>
 
             <div className="mt-2.5 overflow-hidden rounded-[1.1rem] border border-[#2A3138] bg-[#13181D]">

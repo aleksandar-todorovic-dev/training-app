@@ -1,9 +1,10 @@
-import { useEffect, useReducer, useRef, useState, useSyncExternalStore } from "react";
+import { useLayoutEffect, useEffect, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import { appReducer } from "./appReducer";
 import { appInitialState } from "./appInitialState";
 import { APP_ACTIONS } from "./appActions";
 import { AppStateContext } from "./AppStateContext";
 import { createAppStatePersistence } from "../storage/appStateStorage";
+import { createWorkoutSession } from "../storage/workoutSession";
 
 const RESTORE = Symbol("restore-verified-state");
 let lastWorkoutSession = 0;
@@ -91,6 +92,48 @@ export function AppStateProvider({ children }) {
       resetProgress: () => adopt(session.resetProgress(), true),
       exportOriginal: session.exportOriginal,
       exportMemory: () => session.exportMemory(state),
+    }}>
+      {children}
+    </AppStateContext.Provider>
+  );
+}
+
+// Only the isolated integration entry mounts this provider until transition.
+// The session is inert during render, including StrictMode's discarded render.
+export function IndexedWorkoutProvider({ databaseName, children }) {
+  const [session] = useState(() => createWorkoutSession(databaseName, nextWorkoutSession));
+  const persistence = useSyncExternalStore(session.subscribe, session.getSnapshot, session.getSnapshot);
+  useEffect(() => session.connect(), [session]);
+  return (
+    <WorkoutRuntime key={persistence.workoutSession} persistence={persistence} session={session}>
+      {children}
+    </WorkoutRuntime>
+  );
+}
+
+// Only an adoption reinitializes the reducer. A save acknowledgement must not
+// replace the runtime cycle used by an open Finish Day or Start Cycle sheet.
+function WorkoutRuntime({ persistence, session, children }) {
+  const [{ state, workoutSession }, rawDispatch] = useReducer(reducer, persistence, value => ({
+    state: value.state, workoutSession: value.workoutSession,
+  }));
+  useLayoutEffect(() => session.accept(state, workoutSession), [session, state, workoutSession]);
+
+  function dispatch(action) {
+    if (session.canEdit(workoutSession) && Object.values(APP_ACTIONS).includes(action?.type) &&
+        action.type !== APP_ACTIONS.RESET_APP_STATE) rawDispatch(action);
+  }
+
+  return (
+    <AppStateContext.Provider value={{
+      state, workoutSession, dispatch, persistence,
+      isSaveUnconfirmed: persistence.dirty,
+      isWorkoutBlocked: persistence.mode !== "ready",
+      isPersistenceAvailable: persistence.mode === "ready" && persistence.saveStatus === "confirmed",
+      retryPersistence: () => session.retry(persistence),
+      recoverRecords: session.recover,
+      exportCommitted: session.exportCommitted,
+      exportMemory: session.exportMemory,
     }}>
       {children}
     </AppStateContext.Provider>

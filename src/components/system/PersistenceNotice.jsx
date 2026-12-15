@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AlertTriangle } from "lucide-react";
 import { useTranslation } from "../../i18n/useTranslation";
 import { useAppState } from "../../state/useAppState";
@@ -27,6 +27,7 @@ export default function PersistenceNotice() {
     if (isWorkoutBlocked) heading.current?.focus();
   }, [isWorkoutBlocked, mode]);
 
+  if (persistence?.backend === "indexed") return <WorkoutStatus heading={heading} />;
   if (isPersistenceAvailable) return null;
   const failedReset = persistence?.operationError === "reset-failed" && mode === "storage-conflict";
   const [title, detail] = failedReset ? [
@@ -79,6 +80,54 @@ export default function PersistenceNotice() {
           </div>
         </div>
       </div>
+    </section>
+  );
+}
+
+function WorkoutStatus({ heading }) {
+  const { t } = useTranslation();
+  const { persistence, retryPersistence } = useAppState();
+  const { saveStatus, mode, hasCommitted, dirty } = persistence;
+  const loading = mode === "loading";
+  const blocked = mode === "blocked";
+  const [expanded, setExpanded] = useState(false);
+  const conflict = saveStatus === "conflict";
+  const status = loading ? "Checking local progress…" : {
+    confirmed: hasCommitted ? "Saved in this browser" : "Progress stays in this browser",
+    pending: "Saving… Keep this tab open.",
+    failed: "Not saved. You can keep logging in this tab.",
+    uncertain: "We could not confirm the save. Training is paused.",
+    conflict: "Saved progress may have changed. Training is paused.",
+  }[saveStatus] ?? "Could not open progress. Close other training tabs and try again.";
+
+  function retry() {
+    if (conflict && !window.confirm(t("Load the latest saved progress? Unsaved changes in this tab will be replaced. Export them first if you want to keep them."))) return;
+    retryPersistence();
+  }
+
+  return (
+    <section className={blocked ? "mb-4 space-y-3 border-l-2 border-[#F1B864] p-3" :
+      "sticky top-0 z-20 mb-2 max-h-[45dvh] overflow-auto bg-[#101419] py-2"}>
+      <div className="flex min-h-11 items-center justify-between gap-2">
+        <p role="status" ref={blocked ? heading : null} tabIndex={blocked ? -1 : undefined}
+          className={saveStatus === "confirmed" ? "text-xs text-[#AAB2BA]" : "text-sm font-semibold text-[#F4C87F]"}>
+          {t(status)}
+        </p>
+        {!loading && saveStatus === "pending" && (
+          <button type="button" className="min-h-11 shrink-0 text-sm underline"
+            aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{t("Export")}</button>
+        )}
+      </div>
+      {!loading && (blocked || saveStatus === "failed") && (
+        <>
+          {dirty && <p className="my-2 text-sm text-[#E2D0AB]">{t("Refreshing or closing this tab may lose your latest changes. Export a copy first.")}</p>}
+          <SecondaryButton className="my-2 w-full" onClick={retry}>
+            {t(conflict ? "Load latest saved progress" : saveStatus === "uncertain" ? "Check save again" : "Try again")}
+          </SecondaryButton>
+          <WorkoutDataExports />
+        </>
+      )}
+      {!loading && expanded && saveStatus === "pending" && <WorkoutDataExports />}
     </section>
   );
 }

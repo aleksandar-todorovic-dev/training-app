@@ -50,10 +50,10 @@ function formatTargetRir(targetRir) {
   return targetRir.replace("≈", "").trim();
 }
 
-function getModeCopy(dayMode) {
+function getModeCopy(dayMode, isSaveUnconfirmed) {
   if (dayMode === "finished") {
     return {
-      label: "Saved log",
+      label: isSaveUnconfirmed ? "Closed" : "Saved log",
       title: "This day is closed",
       body: "You can still review and update the existing exercise and Core logs.",
       className: "border-[#79C89A]/20 bg-[#79C89A]/[0.045]",
@@ -117,7 +117,7 @@ export default function DayPage() {
 function DayWorkout({ planId, dayId }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const { state, dispatch, isPersistenceAvailable, workoutSession } = useAppState();
+  const { state, dispatch, persistence, isSaveUnconfirmed, isPersistenceAvailable, workoutSession } = useAppState();
 
   const [isWarmupOpen, setIsWarmupOpen] = useState(false);
   const [finishDayCycle, setFinishDayCycle] = useState(null);
@@ -192,7 +192,7 @@ function DayWorkout({ planId, dayId }) {
     exerciseId: id, status: getExerciseStatus(mainRecords.get(id)),
   }));
   const coreStatus = evidence.core.unavailable ? "unavailable" : getCoreBlockStatus(evidence.core);
-  const modeCopy = getModeCopy(dayMode);
+  const modeCopy = getModeCopy(dayMode, isSaveUnconfirmed);
   const isActiveDay = dayMode === "active";
   const canFinishDay = canFinishTrainingDay(plan, currentCycle, dayId);
   const finishBlock = isActiveDay && dayLog && !canFinishDay
@@ -313,7 +313,7 @@ function DayWorkout({ planId, dayId }) {
               {t(dayMode === "active"
                 ? "Current day"
                 : dayMode === "finished"
-                  ? "Saved log"
+                  ? modeCopy.label
                   : dayMode === "upcoming"
                     ? "Preview"
                     : "Inactive")}
@@ -506,6 +506,7 @@ function DayWorkout({ planId, dayId }) {
 
         {finishDayCycle ? (
           <FinishDaySheet
+            saveStatus={persistence?.backend === "indexed" ? persistence.saveStatus : null}
             isPersistenceAvailable={isPersistenceAvailable}
             key="finish-day-sheet"
             dayDetails={dayDetails}

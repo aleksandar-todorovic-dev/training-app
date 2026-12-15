@@ -94,6 +94,7 @@ export default function ExerciseWorkflowCard({
   prescribedSetCount,
   hasPreviousValues = false,
   dayMode = "inactive",
+  isSaveUnconfirmed = false,
   isClosed = false,
   onToggleSetDone,
   onUpdateSetField,
@@ -172,8 +173,8 @@ export default function ExerciseWorkflowCard({
             role="note"
             className="border-l-2 border-[#79C89A] bg-[#79C89A]/[0.05] px-4 py-3"
           >
-            <p className="text-[0.68rem] font-semibold uppercase tracking-[0.12em] text-[#A7DDB9]">{t("Saved log")}</p>
-            <p className="mt-1 text-sm leading-6 text-[#AAB2BA]">{t("Review or adjust the values already stored for this closed day.")}</p>
+            <p className="text-[0.68rem] font-semibold uppercase tracking-[0.12em] text-[#A7DDB9]">{t(isSaveUnconfirmed ? "Closed" : "Saved log")}</p>
+            <p className="mt-1 text-sm leading-6 text-[#AAB2BA]">{t(isSaveUnconfirmed ? "You can still review and update the existing exercise and Core logs." : "Review or adjust the values already stored for this closed day.")}</p>
           </section>
         ) : null}
 

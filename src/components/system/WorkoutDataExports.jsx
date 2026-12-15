@@ -18,6 +18,8 @@ export default function WorkoutDataExports({ onlyWhenSaved = false, showMemory =
   const [message, setMessage] = useState("");
   if (onlyWhenSaved && !isPersistenceAvailable) return null;
 
+  if (persistence?.backend === "indexed") return <WorkoutCopies />;
+
   const original = exportOriginal?.() ?? null;
   const captured = persistence?.resetRecords ?? [];
   const originalKey = persistence?.rawV2 != null ? v2 : v1;
@@ -59,6 +61,71 @@ export default function WorkoutDataExports({ onlyWhenSaved = false, showMemory =
         <SecondaryButton onClick={() => download(exportMemory(), "cycle-coach-unsaved.json")}>{t("Export this tab's in-memory progress")}</SecondaryButton>
       ) : null}
       {message ? <p className="text-sm leading-5 text-[#C1C7C2]" role="status">{t(message)}</p> : null}
+    </div>
+  );
+}
+
+function WorkoutCopies() {
+  const { t } = useTranslation();
+  const { persistence, exportMemory, exportCommitted, recoverRecords } = useAppState();
+  const { originals, captures, dirty, hasCommitted, recovery, partial, mode } = persistence;
+  const [message, setMessage] = useState("");
+  if (!dirty && !hasCommitted && !originals.length && !captures.length && mode === "ready") return null;
+
+  function download(getRaw, label) {
+    let requested = false;
+    try { requested = requestWorkoutDownload(getRaw(), `cycle-coach-${label}.json`); }
+    catch { /* The record may be too large to encode. */ }
+    setMessage(requested
+      ? "Download requested. Check your downloads to see whether the file was saved."
+      : "The download could not be requested. Your progress has not been changed.");
+  }
+
+  return (
+    <div className="flex min-w-0 flex-col gap-2 text-sm leading-5 text-[#C1C7C2]">
+      {dirty && (
+        <SecondaryButton onClick={() => download(exportMemory, "unsaved")}>
+          {t("Export this tab’s changes (save unconfirmed)")}
+        </SecondaryButton>
+      )}
+      {hasCommitted && (
+        <SecondaryButton onClick={() => download(exportCommitted, "confirmed-v2")}>
+          {t("Export last verified save in this tab (V2)")}
+        </SecondaryButton>
+      )}
+      {!!(originals.length || captures.length) && (
+        <p>{t("These separate copies may be older. Copies held only in this tab can disappear when you close it.")}</p>
+      )}
+      {originals.map(({ raw }, index) => (
+        <SecondaryButton key={index} onClick={() => download(() => raw, `original-${index + 1}`)}>
+          {t("Export original record {value0}", { value0: index + 1 })}
+        </SecondaryButton>
+      ))}
+      {captures.map(({ key, raw }, index) => {
+        const kind = key === v2 ? "v2" : key === v1 ? "v1" : "recovery";
+        return (
+          <SecondaryButton key={index} onClick={() => download(() => raw, `captured-${kind}-${index + 1}`)}>
+            {t(exportLabels[kind], { value0: index + 1 })}
+          </SecondaryButton>
+        );
+      })}
+      {mode === "blocked" && (
+        <>
+          <SecondaryButton disabled={recovery === "reading"} onClick={recoverRecords}>
+            {t("Look for readable records")}
+          </SecondaryButton>
+          {recovery === "empty" && <p role="status">{t("No training fragments could be read.")}</p>}
+          {partial && (
+            <>
+              <p>{t("These fragments may be incomplete or come from different saves. They are not a full backup.")}</p>
+              <SecondaryButton onClick={() => download(() => partial, "partial")}>
+                {t("Export readable fragments")}
+              </SecondaryButton>
+            </>
+          )}
+        </>
+      )}
+      {message && <p role="status">{t(message)}</p>}
     </div>
   );
 }

@@ -21,7 +21,7 @@ function readAvailableRecord(storage, key) {
   catch { return null; }
 }
 
-function captureResetRecords(storage, previous = []) {
+export function captureResetRecords(storage, previous = []) {
   const records = [...previous];
   function capture(key) {
     const raw = readAvailableRecord(storage, key);

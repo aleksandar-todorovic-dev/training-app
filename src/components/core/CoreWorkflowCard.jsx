@@ -278,6 +278,7 @@ export default function CoreWorkflowCard({
   core,
   isReadOnly = false,
   dayMode = "inactive",
+  isSaveUnconfirmed = false,
   canCloseBlock = true,
   onToggleCoreSetDone,
   onUpdateCoreSetField,
@@ -322,8 +323,8 @@ export default function CoreWorkflowCard({
 
         {isSavedLog && !isReadOnly && !core.unavailable ? (
           <div className="mt-4 border-y border-[#2A3138] py-3">
-            <p className="text-xs font-semibold text-[#79C89A]">{t("Saved day log")}</p>
-            <p className="mt-1 text-sm leading-5 text-[#AAB2BA]">{t("Review or adjust the values already stored for this block.")}</p>
+            <p className="text-xs font-semibold text-[#79C89A]">{t(isSaveUnconfirmed ? "Closed" : "Saved day log")}</p>
+            <p className="mt-1 text-sm leading-5 text-[#AAB2BA]">{t(isSaveUnconfirmed ? "You can still review and update the existing exercise and Core logs." : "Review or adjust the values already stored for this block.")}</p>
           </div>
         ) : null}
 

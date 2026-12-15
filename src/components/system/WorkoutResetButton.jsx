@@ -7,6 +7,9 @@ export default function WorkoutResetButton({ label, utility = false }) {
   const { t } = useTranslation();
   const { persistence, exportOriginal, resetProgress } = useAppState();
 
+  // No IndexedDB reset or legacy restore until the transition slice.
+  if (persistence?.backend === "indexed") return null;
+
   function confirmReset() {
     const canExport = exportOriginal?.() != null ||
       (persistence?.hasLoadedState && persistence.saveStatus === "failed") ||
