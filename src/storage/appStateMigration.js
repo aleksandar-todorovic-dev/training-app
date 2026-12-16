@@ -27,11 +27,23 @@ function add(diagnostics, code, path, message, severity = "error") {
   diagnostics.push({ severity, code, path, message });
 }
 
-/** JSON.parse accepts duplicate keys by dropping earlier values; refuse ambiguity. */
-function hasDuplicateJsonKeys(text) {
+// Compare decimal digits and scale with the shortest JSON round trip. This
+// accepts equivalent spellings (1.00, 10e-1) but catches rounding and underflow.
+function decimal(token) {
+  const [mantissa, exponent = 0] = token.toLowerCase().split("e");
+  const [whole, fraction = ""] = mantissa.split(".");
+  const digits = (whole + fraction).replace(/^-?0*/, "");
+  if (!digits) return "0";
+  let end = digits.length;
+  while (digits[end - 1] === "0") end--;
+  const significant = digits.slice(0, end);
+  return significant + "e" + (Number(exponent) - fraction.length + digits.length - significant.length);
+}
+
+function rawJsonProblem(text) {
   const stack = [];
-  // Syntax has already been checked by JSON.parse. Only keys and nesting matter.
-  for (const [token] of text.matchAll(/"(?:\\.|[^"\\])*"|[{}[\],]/g)) {
+  // Syntax is already checked. Consume quoted strings as single tokens.
+  for (const [token] of text.matchAll(/"(?:\\.|[^"\\])*"|[{}[\],]|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g)) {
     const frame = stack.at(-1);
     if (token === "{") stack.push({ keys: new Set(), expectsKey: true });
     else if (token === "[") stack.push(null);
@@ -39,12 +51,16 @@ function hasDuplicateJsonKeys(text) {
     else if (token === "," && frame) frame.expectsKey = true;
     else if (token.startsWith('"') && frame?.expectsKey) {
       const key = JSON.parse(token);
-      if (frame.keys.has(key)) return true;
+      if (frame.keys.has(key)) return "duplicate-json-key";
       frame.keys.add(key);
       frame.expectsKey = false;
+    } else if (!token.startsWith('"') && token !== ",") {
+      const number = Number(token);
+      if (!Number.isFinite(number) || Object.is(number, -0) ||
+          (String(number) !== token && decimal(token) !== decimal(String(number)))) return "lossy-number";
     }
   }
-  return false;
+  return null;
 }
 
 /** Reject values that JSON serialization would drop, transform or execute. */
@@ -203,8 +219,10 @@ export function inspectStoredAppState(input, expectedVersion) {
   let wrapper;
   try {
     wrapper = typeof input === "string" ? JSON.parse(input) : input;
-    if (typeof input === "string" && hasDuplicateJsonKeys(input)) {
-      add(diagnostics, "duplicate-json-key", "", "Duplicate object keys make the stored source ambiguous.");
+    const problem = typeof input === "string" && rawJsonProblem(input);
+    if (problem) {
+      add(diagnostics, problem, "", problem === "lossy-number"
+        ? "A number would change during conversion." : "Duplicate object keys make the stored source ambiguous.");
       return { status: "invalid", input, diagnostics };
     }
   } catch {

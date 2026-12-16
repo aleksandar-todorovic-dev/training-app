@@ -1,6 +1,14 @@
 export const PUBLIC_CONTACT_EMAIL = "cyclecoach.app@gmail.com";
 export const PUBLIC_INFO_EFFECTIVE_DATE = "September 19, 2026";
 
+const localDatabase = "Cycle Coach saves workouts locally in IndexedDB in this browser profile. There is no Cycle Coach account or cloud backup.";
+export const resetScope = "Reset training progress permanently removes Bulk Pro and Cut Pro history and all recovery copies in this version’s local database (IndexedDB).";
+export const retainedRecords = "Previous-version records may remain in this browser. Reset keeps those records, your language, safety acknowledgement and other preferences.";
+export const siteDataSteps = [
+  "For complete local removal, note this site’s address and close all its tabs. In this browser profile, open privacy or site settings, find the site by address and delete its site data.",
+  "This also removes older records, your language, safety acknowledgement and other site preferences. Downloads, emails, other browsers, profiles and devices are unaffected.",
+];
+
 export const publicInfoPages = {
   privacy: {
     eyebrow: "Public preview",
@@ -26,10 +34,10 @@ export const publicInfoPages = {
         id: "local-storage",
         title: "Workout data stays in your browser",
         paragraphs: [
-          "The current preview stores workout progress locally in your browser. This includes plan and cycle progress, set completion, weights, reps, RIR values, and related training-log state.",
+          "Workout data includes plan and cycle progress, completed sets, weights, reps, RIR values and related training logs.",
           "A one-time safety acknowledgement is also stored locally so the first-start notice does not need to appear every time.",
-          "Your language preference is stored locally as a functional setting, separately from workout progress. Reset local progress does not remove it; clearing site storage does.",
-          "There is currently no Cycle Coach account, workout database, or cloud backup. Clearing browser or site storage can remove locally saved progress.",
+          localDatabase,
+          "With your permission, this version can transfer older progress or start fresh while keeping exact originals for recovery. You can export older records separately.",
         ],
       },
       {
@@ -52,7 +60,7 @@ export const publicInfoPages = {
         id: "retention",
         title: "How long information is kept",
         paragraphs: [
-          "Workout progress remains in your browser until you clear it, reset local progress, or browser storage becomes unavailable.",
+          "Browser storage may be cleared or become unavailable. Older copies kept for transition and recovery may predate later workouts or a reset.",
           "Ordinary preview email and feedback are kept only while reasonably needed to read, respond to, investigate, and use the feedback for product validation. The current preview does not use an automated fixed retention period for the project inbox.",
         ],
       },
@@ -68,7 +76,7 @@ export const publicInfoPages = {
         id: "choices",
         title: "Your choices",
         paragraphs: [
-          "You can use Reset local progress in the app or clear the site's browser storage to remove locally stored workout progress from that browser.",
+          resetScope, retainedRecords, ...siteDataSteps,
           "For questions or requests relating to information you sent by email, contact the project address. Privacy rights may vary by location, and applicable legal rights are not limited by this notice.",
         ],
       },
@@ -123,7 +131,7 @@ export const publicInfoPages = {
         id: "storage",
         title: "Local storage and no cloud backup",
         paragraphs: [
-          "Workout progress in the current preview is stored locally in your browser. There is no Cycle Coach account or cloud backup.",
+          localDatabase, resetScope, retainedRecords, ...siteDataSteps,
           "Local progress can be lost if browser or site storage is cleared, blocked, corrupted, or otherwise unavailable.",
         ],
       },

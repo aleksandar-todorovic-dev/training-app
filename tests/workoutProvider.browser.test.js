@@ -1,61 +1,35 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { startWorkoutBrowser } from "./workoutBrowser.js";
 import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "vite";
 import { Buffer } from "node:buffer";
 
-const chrome = ["/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser"].find(existsSync);
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 const harness = `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="icon" href="data:,"></head>
 <body><div id="root"></div><script type="module" src="/tests/workoutProviderFixture.jsx"></script></body></html>`;
 
-async function connect(url) {
-  const ws = new WebSocket(url);
-  await new Promise((resolve, reject) => { ws.addEventListener("open", resolve, { once: true }); ws.addEventListener("error", reject, { once: true }); });
-  let sequence = 0;
-  const pending = new Map();
-  const exceptions = [];
-  ws.addEventListener("message", ({ data }) => {
-    const message = JSON.parse(data);
-    if (message.method === "Runtime.exceptionThrown") exceptions.push(JSON.stringify(message.params.exceptionDetails));
-    if (message.method === "Log.entryAdded" && message.params.entry.level === "error") exceptions.push(message.params.entry.text);
-    const request = pending.get(message.id);
-    if (request) {
-      clearTimeout(request.timer); pending.delete(message.id);
-      if (message.error) request.reject(Error(JSON.stringify(message.error)));
-      else request.resolve(message.result);
-    }
-  });
-  function send(method, params = {}, sessionId) {
-    return new Promise((resolve, reject) => {
-      const id = ++sequence;
-      const timer = setTimeout(() => { pending.delete(id); reject(Error(`Browser command timed out: ${method}`)); }, 15000);
-      pending.set(id, { resolve, reject, timer });
-      ws.send(JSON.stringify({ id, method, params, sessionId }));
-    });
-  }
-  return { send, exceptions, close: () => ws.close() };
-}
-
 test("native IndexedDB workout provider and application routes", { timeout: 180000 }, async t => {
-  assert.ok(chrome, "Chrome is required for the IndexedDB provider scenarios");
   const profile = await mkdtemp(join(tmpdir(), "cycle-coach-idb-qa-"));
-  let child, browser, server;
+  let browser, server;
   try {
     server = await createServer({ cacheDir: join(profile, "vite-cache"), server: { host: "127.0.0.1", port: 0 },
       optimizeDeps: { noDiscovery: true, include: ["react", "react-dom/client", "react/jsx-dev-runtime", "react/jsx-runtime", "react-router-dom", "motion/react", "lucide-react"] },
       plugins: [{ name: "isolated-workout-test",
         transform(code, id) {
           if (!id.endsWith("/storage/workoutDatabase.js")) return;
-          return code.replace("export async function readWorkout(", "async function nativeRead(")
+          return code.replace("export async function readInstallation(", "async function nativeInstallation(")
+            .replace("export async function readWorkout(", "async function nativeRead(")
             .replace("export async function commitWorkout(", "async function nativeCommit(") + `
             export async function readWorkout(db) {
               if (window.qa.denyRead) throw Error("Unavailable");
-              const result = await nativeRead(db);
+              return nativeRead(db);
+            }
+            export async function readInstallation(db) {
+              if (window.qa.denyRead) throw Error("Unavailable");
+              const result = await nativeInstallation(db);
               if (window.qa.delay) {
                 const delay = window.qa.delay;
                 window.qa.delay = null;
@@ -65,8 +39,8 @@ test("native IndexedDB workout provider and application routes", { timeout: 1800
               }
               return result;
             }
-            export async function commitWorkout(db, attempt) {
-              const result = await nativeCommit(db, attempt).catch(error => {
+            export async function commitWorkout(db, attempt, guard) {
+              const result = await nativeCommit(db, attempt, guard).catch(error => {
                 if (window.qa.loseAbort) throw Error("Uncertain abort");
                 throw error;
               });
@@ -86,21 +60,7 @@ test("native IndexedDB workout provider and application routes", { timeout: 1800
       } }] });
     await server.listen();
     const origin = `http://127.0.0.1:${server.httpServer.address().port}`;
-    child = spawn(chrome, ["--headless=new", "--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu",
-      "--no-first-run", "--no-default-browser-check", `--user-data-dir=${profile}`, "--remote-debugging-port=0", "about:blank"],
-    { stdio: ["ignore", "ignore", "pipe"] });
-    const endpoint = await new Promise((resolve, reject) => {
-      let output = "";
-      const timeout = setTimeout(() => reject(Error(`Chrome did not start: ${output.slice(-1000)}`)), 15000);
-      child.stderr.on("data", (chunk) => {
-        output += chunk;
-        const match = output.match(/DevTools listening on (ws:\/\/\S+)/);
-        if (match) { clearTimeout(timeout); resolve(match[1]); }
-      });
-      child.once("error", (error) => { clearTimeout(timeout); reject(error); });
-    });
-    browser = await connect(endpoint);
-    await browser.send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: profile });
+    browser = await startWorkoutBrowser(profile);
     async function page(db, plan = "bulk-pro", path = "/", flags = "") {
       const { targetId } = await browser.send("Target.createTarget", { url: "about:blank" });
       const { sessionId } = await browser.send("Target.attachToTarget", { targetId, flatten: true });
@@ -449,6 +409,40 @@ test("native IndexedDB workout provider and application routes", { timeout: 1800
       await b.close();
     });
 
+    await t.test("pending and uncertain saves cannot authorize reset, delayed callbacks cannot edit the new generation", async () => {
+      const p = await page("reset-fence");
+      await p.ready();
+      await p.evaluate("qa.start()");
+      await p.ready();
+      await p.evaluate("qa.hold=true; qa.select('cut-pro')");
+      await p.wait("qa.active === 1");
+      await p.evaluate("qa.reviewReset()");
+      await p.status("pending");
+      await p.evaluate("qa.loseAck=qa.denyRead=true; qa.hold=false");
+      await p.status("uncertain");
+      await p.evaluate("qa.reviewReset()");
+      assert.equal(await p.evaluate("qa.persistence.review"), null);
+      await p.evaluate("qa.denyRead=false; qa.retryPersistence()");
+      await p.ready();
+      await p.evaluate("qa.stale=qa.dispatch; qa.oldSession=qa.workoutSession; qa.reviewReset()");
+      await p.wait("qa.persistence.review?.kind==='reset'");
+      await p.evaluate("qa.staleConfirm=qa.confirmReview; qa.cancelReview()");
+      await p.ready();
+      await p.evaluate("qa.staleConfirm()");
+      assert.equal((await p.read()).root.generation, 1);
+      await p.evaluate("qa.reviewReset()");
+      await p.wait("qa.persistence.review?.kind==='reset'");
+      await p.evaluate("qa.confirmReview()");
+      await p.wait("qa.persistence.reset===true");
+      assert.equal(await p.evaluate("qa.workoutSession !== qa.oldSession"), true);
+      await p.evaluate("qa.stale({type:'SELECT_PLAN',payload:{planId:'bulk-pro'}}); qa.staleConfirm()");
+      assert.deepEqual(await p.evaluate("qa.writes"), [1, 2, 3]);
+      const data = await p.read();
+      assert.equal(data.root.generation, 2);
+      assert.deepEqual(data.wrapper.state, { selectedPlanId: null, progressByPlan: {} });
+      await p.close();
+    });
+
     await t.test("corrupt join, independent fragments, exact downloads and distinct captures across failed reloads", async () => {
       const a = await page("damaged");
       await a.ready();
@@ -502,12 +496,7 @@ test("native IndexedDB workout provider and application routes", { timeout: 1800
     });
     assert.deepEqual(browser.exceptions, []);
   } finally {
-    try { await browser?.send("Browser.close"); } catch { /* Chrome may already have exited. */ }
-    browser?.close();
-    if (child && child.exitCode === null) {
-      const exited = new Promise((resolve) => child.once("exit", resolve));
-      child.kill(); await exited;
-    }
+    await browser?.stop();
     await server?.close();
     await rm(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }

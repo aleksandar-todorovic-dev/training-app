@@ -1,8 +1,12 @@
 import { appInitialState } from "../state/appInitialState.js";
-import { commitWorkout, openWorkoutDatabase, readWorkout } from "./workoutDatabase.js";
+import {
+  activateInstallation, commitWorkout, openWorkoutDatabase, prepareInstallation,
+  readInstallation, readWorkout, resetInstallation,
+} from "./workoutDatabase.js";
 import { prepareWorkoutWrite, sameValue } from "./workoutFormat.js";
 import {
-  captureLegacy, collectOriginals, collectRecovery, hasNoLegacyData, isWorkoutSource,
+  collectOriginals, collectRecovery, inspectLegacy, isWorkoutSource, legacyChoice, legacyDiffers,
+  rememberRecords, sortedSources,
 } from "./workoutRecovery.js";
 
 // React retains the objects that confirmations address. The validated copy has
@@ -34,21 +38,61 @@ export function createWorkoutSession(name, nextSession) {
   let confirmed, desired, flight;
   let busy = false;
   let checkRequested = false;
+  let review = null;
+  let sourceChange = 0;
+  let adoptionRequired = false;
 
   function publish(change) {
     snapshot = { ...snapshot, ...change };
     listeners.forEach(listener => listener());
   }
 
-  function capture() {
-    const captures = captureLegacy(snapshot.captures);
-    if (captures !== snapshot.captures) publish({ captures });
+  function capture(extra = [], originals) {
+    const { records, complete, observed } = inspectLegacy(originals);
+    const captures = rememberRecords(snapshot.captures, [...records, ...extra]);
+    if (captures !== snapshot.captures || snapshot.incomplete !== !complete) {
+      publish({ captures, incomplete: !complete });
+    }
+    return { sources: complete ? sortedSources(records) : null, observed };
+  }
+
+  function noLegacy() {
+    return capture().sources?.length === 0 && !snapshot.captures.length;
   }
 
   function original(key, raw) {
-    if (!snapshot.originals.some(item => sameValue(key, item.key) && raw === item.raw)) {
-      publish({ originals: [...snapshot.originals, { key, raw }] });
-    }
+    const originals = rememberRecords(snapshot.originals, [{ key, raw }]);
+    if (originals !== snapshot.originals) publish({ originals });
+  }
+
+  function adopt(installation, reset = false) {
+    review = null;
+    adoptionRequired = false;
+    base = installation?.workout ?? null;
+    confirmed = desired = base?.wrapper.state ?? appInitialState;
+    publish({
+      mode: "ready", saveStatus: "confirmed", dirty: false, hasCommitted: !!base,
+      workoutSession: nextSession(), state: confirmed, partial: null, recovery: null,
+      originals: installation?.sources ?? [], review: null, problem: null, reset,
+    });
+  }
+
+  function offer(choice) {
+    review = choice;
+    if (choice.kind === "adopt") adoptionRequired = true;
+    const { kind, source, reason, wrapper, installation } = choice;
+    const plans = (wrapper ?? installation.workout.wrapper).state.progressByPlan;
+    const summary = Object.entries(plans).map(([id, plan]) => ({
+      id, count: Object.keys(plan.cycles).length, current: plan.currentCycleNumber,
+    }));
+    publish({ mode: "blocked", saveStatus: null, problem: null,
+      review: { kind, source, reason, summary, resume: kind === "transfer" && !!installation } });
+  }
+
+  function block(problem) {
+    review = null;
+    publish({ mode: "blocked", saveStatus: snapshot.workoutSession ? "conflict" : null,
+      review: null, problem });
   }
 
   function disconnect() {
@@ -67,7 +111,8 @@ export function createWorkoutSession(name, nextSession) {
     connection.onversionchange = connection.onclose = () => {
       if (connection !== db) return;
       disconnect();
-      publish({ mode: "blocked", saveStatus: flight ? "uncertain" : "conflict" });
+      review = null;
+      publish({ mode: "blocked", review: null, saveStatus: flight ? "uncertain" : "conflict" });
     };
     return db;
   }
@@ -77,27 +122,47 @@ export function createWorkoutSession(name, nextSession) {
     busy = true;
     const token = ++epoch;
     disconnect();
-    capture();
-    publish({ mode: "loading", recovery: null });
+    review = null;
+    publish({ mode: "loading", recovery: null, review: null, problem: null });
+    const initial = capture();
     try {
       const connection = await open(token);
       if (!connection) return;
-      await collectOriginals(connection, (key, raw) => {
-        if (token === epoch) original(key, raw);
-      });
-      const loaded = await readWorkout(connection);
+      let loaded;
+      try { loaded = await readInstallation(connection); }
+      catch (error) {
+        await collectOriginals(connection, (key, raw) => {
+          if (token === epoch) original(key, raw);
+        });
+        throw error;
+      }
       if (token !== epoch || connection !== db) return;
-      if (!loaded && (base || !hasNoLegacyData())) throw new Error("Missing authority");
-      base = loaded;
-      confirmed = desired = loaded?.wrapper.state ?? appInitialState;
-      publish({
-        mode: "ready", saveStatus: "confirmed", dirty: false, hasCommitted: !!base,
-        workoutSession: nextSession(), state: confirmed, partial: null,
-      });
+      const latest = capture([], loaded?.sources);
+      if (loaded) publish({ originals: rememberRecords(snapshot.originals, loaded.sources) });
+      if (loaded?.workout.root.phase === "active") {
+        // A surviving old client can change originals after activation. The
+        // only adoption offered is the verified IDB, never another import.
+        if (adoptionRequired || (loaded.sources.length &&
+            (legacyDiffers(loaded.sources, initial) || legacyDiffers(loaded.sources, latest)))) {
+          return offer({ kind: "adopt", installation: loaded });
+        }
+        return adopt(loaded);
+      }
+      const { sources } = latest;
+      if (base || adoptionRequired) return block("changed");
+      if (!sources) return block("incomplete");
+      if (loaded && !sameValue(loaded.sources, sources)) return block("changed");
+      if (!sources.length) {
+        if (snapshot.captures.length || snapshot.originals.length) return block("changed");
+        return adopt(null);
+      }
+      const choice = legacyChoice(sources);
+      if (loaded && !sameValue(loaded.workout.wrapper, choice.wrapper)) return block("changed");
+      offer({ ...choice, kind: "transfer", sources, installation: loaded, sourceChange });
     } catch {
       if (token === epoch) {
         disconnect();
-        publish({ mode: "blocked", saveStatus: snapshot.workoutSession ? "conflict" : null });
+        block("unavailable");
       }
     } finally {
       if (token === epoch) {
@@ -107,6 +172,88 @@ export function createWorkoutSession(name, nextSession) {
     }
   }
 
+  function notify() {
+    try { channel?.postMessage(base.root.revision); } catch { /* No channel. */ }
+  }
+
+  // The reset button stays disabled while the queue drains. Freeze the route
+  // before reading the exact installation for the separate confirmation.
+  async function reviewReset(expected) {
+    if (!active || busy || expected !== snapshot || snapshot.mode !== "ready" ||
+        snapshot.saveStatus !== "confirmed" || snapshot.dirty || flight || !base) return;
+    busy = true;
+    const token = epoch;
+    const connection = db;
+    publish({ mode: "loading", reset: false });
+    try {
+      const installation = await readInstallation(connection);
+      if (token !== epoch || db !== connection) return;
+      if (snapshot.dirty || !sameValue(installation?.workout, base)) return block("changed");
+      capture();
+      publish({ originals: rememberRecords(snapshot.originals, installation.sources) });
+      offer({ kind: "reset", installation });
+    } catch {
+      if (token === epoch) block("unavailable");
+    } finally {
+      if (token === epoch) busy = false;
+    }
+  }
+
+  async function confirmReview(expected) {
+    if (!active || busy || !review || expected !== snapshot || snapshot.recovery === "reading") return;
+    const choice = review;
+    const token = ++epoch;
+    const connection = db;
+    const current = () => token === epoch && db === connection;
+    const unchanged = () => current() && choice.sourceChange === sourceChange &&
+      sameValue(capture().sources, choice.sources);
+    busy = true;
+    review = null;
+    publish({ mode: "loading", review: null });
+    try {
+      let actual;
+      if (choice.kind === "reset") {
+        if (snapshot.dirty || flight) return block("changed");
+        actual = await resetInstallation(connection, choice.installation);
+      } else if (choice.kind === "adopt") {
+        actual = await readInstallation(connection);
+        if (!sameValue(actual, choice.installation)) throw Error("Stale adoption");
+      } else {
+        if (!unchanged()) throw Error("Stale consent");
+        const prepared = choice.installation ??
+          await prepareInstallation(connection, choice.wrapper, choice.sources, unchanged);
+        if (!current()) return;
+        publish({ originals: rememberRecords(snapshot.originals, prepared.sources) });
+        if (!unchanged()) return block("changed");
+        actual = await activateInstallation(connection, prepared, unchanged);
+        if (!current()) return;
+        if (!unchanged()) return offer({ kind: "adopt", installation: actual });
+      }
+      if (!current()) return;
+      adopt(actual, choice.kind === "reset");
+      if (choice.kind !== "adopt") notify();
+    } catch {
+      if (current()) {
+        capture();
+        block(choice.kind === "reset" ? "reset" : "changed");
+      }
+    } finally {
+      if (token === epoch) {
+        busy = false;
+        if (checkRequested) drive();
+      }
+    }
+  }
+
+  function cancelReview(expected) {
+    if (!review || expected !== snapshot || busy) return;
+    if (review.kind !== "reset") return block("cancelled");
+    review = null;
+    publish({ mode: "ready", saveStatus: "confirmed", review: null });
+    checkRequested = true;
+    drive();
+  }
+
   function conflict() {
     flight = null;
     capture();
@@ -114,14 +261,18 @@ export function createWorkoutSession(name, nextSession) {
   }
 
   function acknowledge() {
+    // A non-cooperating legacy tab may still write during the first transaction.
+    // Keep our verified save exportable and pause if that race is observed.
+    const lateSource = !base && !noLegacy();
     base = flight.attempt.next;
     confirmed = flight.state;
     flight = null;
     // Notification is best effort. It can neither confirm nor undo a commit.
-    try { channel?.postMessage(base.root.revision); } catch { /* No channel. */ }
+    notify();
     const dirty = desired !== confirmed;
-    publish({ hasCommitted: true, dirty, saveStatus: !db ? "conflict" : dirty ? "pending" : "confirmed",
-      mode: db ? "ready" : "blocked" });
+    const blocked = !db || lateSource;
+    publish({ hasCommitted: true, dirty, saveStatus: blocked ? "conflict" : dirty ? "pending" : "confirmed",
+      mode: blocked ? "blocked" : "ready" });
   }
 
   function failed() {
@@ -140,7 +291,7 @@ export function createWorkoutSession(name, nextSession) {
       const actual = await readWorkout(connection);
       if (token !== epoch || connection !== db) return;
       if (uncertain && sameValue(actual, flight.attempt.next)) return acknowledge();
-      if (!sameValue(actual, base) || (!base && !hasNoLegacyData())) return conflict();
+      if (!sameValue(actual, base) || (!base && !noLegacy())) return conflict();
       if (uncertain) return failed();
       if (retry) publish({ saveStatus: "pending" });
     } catch {
@@ -155,10 +306,7 @@ export function createWorkoutSession(name, nextSession) {
       publish({ dirty: false, saveStatus: "confirmed" });
       return;
     }
-    if (!base) {
-      try { if (!hasNoLegacyData()) return conflict(); }
-      catch { return conflict(); }
-    }
+    if (!base && !noLegacy()) return conflict();
     try {
       const wrapper = desiredWrapper(base, confirmed, desired);
       const attempt = prepareWorkoutWrite(base, { ...wrapper, savedAt: new Date().toISOString() });
@@ -168,7 +316,7 @@ export function createWorkoutSession(name, nextSession) {
     }
     let result;
     try {
-      result = await commitWorkout(db, flight.attempt);
+      result = await commitWorkout(db, flight.attempt, noLegacy);
     } catch (error) {
       if (token !== epoch) return;
       if (error.name === "WorkoutConflictError") return conflict();
@@ -205,7 +353,7 @@ export function createWorkoutSession(name, nextSession) {
     if (!active || workoutSession !== snapshot.workoutSession || !workoutSession || state === desired) return;
     desired = state;
     const paused = snapshot.mode !== "ready" || snapshot.saveStatus === "failed";
-    publish({ dirty: true, saveStatus: paused ? snapshot.saveStatus : "pending" });
+    publish({ dirty: true, reset: false, saveStatus: paused ? snapshot.saveStatus : "pending" });
     drive();
   }
 
@@ -238,7 +386,9 @@ export function createWorkoutSession(name, nextSession) {
     function resume(event) { if (event.persisted) check(); }
     function storage(event) {
       if (!isWorkoutSource(event.key)) return;
-      capture();
+      sourceChange++;
+      capture(event.key === null ? [] : [event.oldValue, event.newValue].map(raw => ({ key: event.key, raw })));
+      if (review?.kind === "transfer") block("changed");
       if (!base) check();
     }
     try {
@@ -263,7 +413,9 @@ export function createWorkoutSession(name, nextSession) {
   return {
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
     getSnapshot: () => snapshot,
-    connect, accept, recover,
+    connect, accept, recover, reviewReset, confirmReview, cancelReview,
+    refreshCopies() { capture(); publish({ checkedCopies: true }); },
+    exportAdoption: () => review?.kind === "adopt" ? JSON.stringify(review.installation.workout.wrapper) : null,
     canEdit: id => active && snapshot.mode === "ready" && id === snapshot.workoutSession,
     retry(expected) {
       if (expected !== snapshot) return;

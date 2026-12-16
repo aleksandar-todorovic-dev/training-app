@@ -385,3 +385,18 @@ test("raw duplicate keys require recovery instead of losing the earlier value du
   source.extra = [{ key: "strings with , } [ and escaped \\\" characters" }, { key: ["key", "key"] }];
   assert.equal(inspectStoredAppState(JSON.stringify(source), 1).status, "valid");
 });
+
+test("strict selection rejects raw numeric loss including underflow, without rejecting equivalent decimals", () => {
+  for (const version of [1, 2]) {
+    const raw = value => JSON.stringify({ ...fixture(version), extra: "TOKEN" }).replace('"TOKEN"', value);
+    for (const token of ["1e-400", "-1E-9999", "1.0000000000000001", "2e-324", "9007199254740993", "1e999", "-0"]) {
+      const text = raw(token);
+      const selection = selectStoredAppState({ v1: version === 1 ? text : fixture(1), v2: version === 2 ? text : null });
+      assertRecovery(selection, "v" + version);
+      assert.equal(selection.input, text);
+    }
+    for (const token of ["1.00", "10e-1", "-0.0500", "0e-999", "5e-324", '"1e-400"']) {
+      assert.equal(inspectStoredAppState(raw(token), version).status, "valid", token);
+    }
+  }
+});

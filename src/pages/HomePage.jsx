@@ -170,8 +170,7 @@ function ActiveCycleEntry({ entry }) {
  * Runtime cycle creation starts from the plan overview flow.
  *
  * Persistence note:
- * The reset action clears local runtime progress for this device only. Static
- * source data remains unchanged because it ships with the app.
+ * Reset affects training in this version’s local database only.
  */
 export default function HomePage() {
   const { t } = useTranslation();
@@ -347,7 +346,7 @@ export default function HomePage() {
 
         <div className="flex flex-col gap-2 border-t border-[#232A31] pt-3">
           <WorkoutDataExports onlyWhenSaved />
-          <WorkoutResetButton label="Reset local progress" utility />
+          <WorkoutResetButton label="Reset training progress" utility />
         </div>
       </div>
     </AppShell>

@@ -4,6 +4,8 @@ import { useTranslation } from "../../i18n/useTranslation";
 import { useAppState } from "../../state/useAppState";
 import SecondaryButton from "../common/SecondaryButton";
 import WorkoutDataExports from "./WorkoutDataExports";
+import WorkoutReview from "./WorkoutReview";
+import LocalDataGuide from "./LocalDataGuide";
 import WorkoutResetButton from "./WorkoutResetButton";
 
 const recoveryCopy = {
@@ -84,6 +86,13 @@ export default function PersistenceNotice() {
   );
 }
 
+const reviewProblems = {
+  changed: "The records changed or could not be verified. Training is paused. Export available copies and check again.",
+  incomplete: "Could not check all older records. Training is paused to protect your history.",
+  reset: "Reset could not be verified. Check the latest saved progress before continuing.",
+  cancelled: "Review cancelled. Training is paused until you choose how to continue.",
+};
+
 function WorkoutStatus({ heading }) {
   const { t } = useTranslation();
   const { persistence, retryPersistence } = useAppState();
@@ -92,8 +101,10 @@ function WorkoutStatus({ heading }) {
   const blocked = mode === "blocked";
   const [expanded, setExpanded] = useState(false);
   const conflict = saveStatus === "conflict";
-  const status = loading ? "Checking local progress…" : {
-    confirmed: hasCommitted ? "Saved in this browser" : "Progress stays in this browser",
+  if (persistence.review) return <WorkoutReview heading={heading} />;
+  const status = loading ? "Checking local progress…" : reviewProblems[persistence.problem] ?? {
+    confirmed: persistence.reset ? "Training progress reset for both plans. Older records may remain." :
+      hasCommitted ? "Saved in this browser" : "Progress stays in this browser",
     pending: "Saving… Keep this tab open.",
     failed: "Not saved. You can keep logging in this tab.",
     uncertain: "We could not confirm the save. Training is paused.",
@@ -125,6 +136,7 @@ function WorkoutStatus({ heading }) {
             {t(conflict ? "Load latest saved progress" : saveStatus === "uncertain" ? "Check save again" : "Try again")}
           </SecondaryButton>
           <WorkoutDataExports />
+          {blocked && <LocalDataGuide />}
         </>
       )}
       {!loading && expanded && saveStatus === "pending" && <WorkoutDataExports />}

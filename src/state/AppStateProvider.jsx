@@ -98,7 +98,6 @@ export function AppStateProvider({ children }) {
   );
 }
 
-// Only the isolated integration entry mounts this provider until transition.
 // The session is inert during render, including StrictMode's discarded render.
 export function IndexedWorkoutProvider({ databaseName, children }) {
   const [session] = useState(() => createWorkoutSession(databaseName, nextWorkoutSession));
@@ -132,6 +131,11 @@ function WorkoutRuntime({ persistence, session, children }) {
       isPersistenceAvailable: persistence.mode === "ready" && persistence.saveStatus === "confirmed",
       retryPersistence: () => session.retry(persistence),
       recoverRecords: session.recover,
+      refreshCopies: session.refreshCopies,
+      reviewReset: () => session.reviewReset(persistence),
+      confirmReview: () => session.confirmReview(persistence),
+      cancelReview: () => session.cancelReview(persistence),
+      exportAdoption: session.exportAdoption,
       exportCommitted: session.exportCommitted,
       exportMemory: session.exportMemory,
     }}>

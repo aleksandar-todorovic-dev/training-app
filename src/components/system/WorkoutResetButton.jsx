@@ -1,14 +1,32 @@
 import { RotateCcw } from "lucide-react";
 import { useTranslation } from "../../i18n/useTranslation";
 import { useAppState } from "../../state/useAppState";
+import { resetScope, retainedRecords } from "../../data/publicInfo";
+import LocalDataGuide from "./LocalDataGuide";
 import SecondaryButton from "../common/SecondaryButton";
 
 export default function WorkoutResetButton({ label, utility = false }) {
   const { t } = useTranslation();
-  const { persistence, exportOriginal, resetProgress } = useAppState();
+  const { persistence, exportOriginal, resetProgress, reviewReset, refreshCopies } = useAppState();
 
-  // No IndexedDB reset or legacy restore until the transition slice.
-  if (persistence?.backend === "indexed") return null;
+  if (persistence?.backend === "indexed") {
+    return (
+      <div className="flex flex-col gap-2 text-sm leading-6 text-[#AAB2BA]">
+        <SecondaryButton onClick={refreshCopies}>{t("Check for previous-version records")}</SecondaryButton>
+        <LocalDataGuide />
+        {persistence.hasCommitted && (
+          <>
+            <p>{t(resetScope)} {t(retainedRecords)}</p>
+            <SecondaryButton disabled={persistence.saveStatus !== "confirmed"} onClick={reviewReset}
+              className="gap-2 disabled:opacity-50">
+              <RotateCcw className="h-4 w-4" aria-hidden="true" />
+              {t("Reset training progress")}
+            </SecondaryButton>
+          </>
+        )}
+      </div>
+    );
+  }
 
   function confirmReset() {
     const canExport = exportOriginal?.() != null ||

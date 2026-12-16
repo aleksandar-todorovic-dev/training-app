@@ -5,10 +5,11 @@ import { WORKOUT_STORAGE_KEYS } from "../../storage/appStateStorage";
 import { requestWorkoutDownload } from "../../storage/workoutExport";
 import SecondaryButton from "../common/SecondaryButton";
 
-const { v1, v2 } = WORKOUT_STORAGE_KEYS;
+const { v1, v2, reset } = WORKOUT_STORAGE_KEYS;
 const exportLabels = {
   v2: "Export captured V2 record {value0}",
   v1: "Export captured V1 record {value0}",
+  reset: "Export previous reset marker {value0}",
   recovery: "Export captured recovery copy {value0}",
 };
 
@@ -67,10 +68,10 @@ export default function WorkoutDataExports({ onlyWhenSaved = false, showMemory =
 
 function WorkoutCopies() {
   const { t } = useTranslation();
-  const { persistence, exportMemory, exportCommitted, recoverRecords } = useAppState();
+  const { persistence, exportMemory, exportCommitted, exportAdoption, recoverRecords } = useAppState();
   const { originals, captures, dirty, hasCommitted, recovery, partial, mode } = persistence;
   const [message, setMessage] = useState("");
-  if (!dirty && !hasCommitted && !originals.length && !captures.length && mode === "ready") return null;
+  if (!dirty && !hasCommitted && !originals.length && !captures.length && !persistence.incomplete && !persistence.checkedCopies && mode === "ready") return null;
 
   function download(getRaw, label) {
     let requested = false;
@@ -93,16 +94,29 @@ function WorkoutCopies() {
           {t("Export last verified save in this tab (V2)")}
         </SecondaryButton>
       )}
+      {persistence.review?.kind === "adopt" && (
+        <SecondaryButton onClick={() => download(exportAdoption, "verified-database")}>
+          {t("Export verified database progress")}
+        </SecondaryButton>
+      )}
+      {persistence.incomplete && <p role="status">{t("Some previous-version records could not be checked.")}</p>}
+      {persistence.checkedCopies && !persistence.incomplete && !captures.length &&
+        <p role="status">{t("No previous-version records found.")}</p>}
       {!!(originals.length || captures.length) && (
         <p>{t("These separate copies may be older. Copies held only in this tab can disappear when you close it.")}</p>
       )}
-      {originals.map(({ raw }, index) => (
-        <SecondaryButton key={index} onClick={() => download(() => raw, `original-${index + 1}`)}>
-          {t("Export original record {value0}", { value0: index + 1 })}
-        </SecondaryButton>
+      {!!originals.length && <p>{t("Originals in this version’s database")}</p>}
+      {originals.map(({ key, raw }, index) => (
+        <div key={index} className="flex flex-col gap-1">
+          {typeof key === "string" && <span className="break-all text-xs">{key}</span>}
+          <SecondaryButton onClick={() => download(() => raw, `original-${index + 1}`)}>
+            {t("Export original record {value0}", { value0: index + 1 })}
+          </SecondaryButton>
+        </div>
       ))}
+      {!!captures.length && <p>{t("Previous-version records captured in this tab")}</p>}
       {captures.map(({ key, raw }, index) => {
-        const kind = key === v2 ? "v2" : key === v1 ? "v1" : "recovery";
+        const kind = key === v2 ? "v2" : key === v1 ? "v1" : key === reset ? "reset" : "recovery";
         return (
           <SecondaryButton key={index} onClick={() => download(() => raw, `captured-${kind}-${index + 1}`)}>
             {t(exportLabels[kind], { value0: index + 1 })}
